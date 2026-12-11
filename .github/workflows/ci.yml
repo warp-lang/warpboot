@@ -22,6 +22,26 @@ jobs:
       - run: cargo build --all-targets
       - run: cargo test --all-targets
 
+  corpus:
+    name: the corpus at SPEC.lock passes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --quiet
+      - name: check out warp at the pinned commit
+        run: |
+          sha="$(tr -d '[:space:]' < SPEC.lock)"
+          echo "pinned: $sha"
+          git init --quiet spec
+          git -C spec remote add origin https://github.com/warp-lang/warp
+          git -C spec fetch --quiet --depth 1 origin "$sha"
+          git -C spec checkout --quiet FETCH_HEAD
+      - name: every example is accepted
+        run: ./target/debug/warpboot corpus spec/examples
+      - name: every test matches its expected file
+        run: ./target/debug/warpboot corpus spec/tests
+
   spec:
     name: SPEC.lock pins a commit in warp
     runs-on: ubuntu-latest
