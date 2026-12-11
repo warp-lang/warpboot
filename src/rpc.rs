@@ -147,15 +147,20 @@ mod tests {
 
         assert_eq!(exit, 0);
         assert_eq!(response["id"], 1);
-        assert_eq!(response["result"]["contract"], "1.0.0");
-        assert_eq!(response["result"]["language"], "0.1.0");
+        assert_eq!(response["result"]["contract"], contract::CONTRACT);
+        assert_eq!(response["result"]["language"], contract::LANGUAGE);
     }
 
     #[test]
     fn a_major_it_does_not_speak_is_refused_and_exits_2() {
-        let (out, exit) = session(
-            r#"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{"contract":"2.0.0"}}"#,
+        let next = format!(
+            "{}.0.0",
+            contract::major(contract::CONTRACT).expect("a version") + 1
         );
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"initialize","params":{{"contract":"{next}"}}}}"#
+        );
+        let (out, exit) = session(&request);
         let response: Value = serde_json::from_str(out.trim()).expect("one object per line");
 
         assert_eq!(exit, 2);
@@ -163,7 +168,7 @@ mod tests {
         assert!(
             response["error"]["message"]
                 .as_str()
-                .is_some_and(|m| m.contains("2.0.0")),
+                .is_some_and(|m| m.contains(&next)),
             "{response}"
         );
     }
