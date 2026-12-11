@@ -1,24 +1,31 @@
 //! The round trip, over the corpus: `parse(print(t)) == t`, idempotence, totality.
 //!
-//! Milestone 4 is done when these hold for every case in `warp`, so the test
-//! needs a specification checkout: `WARPBOOT_SPEC` points at one, and CI's
-//! corpus job sets it. Without it the test says so and returns, because the
-//! `check` job has no `warp` to read.
+//! Milestone 4 is done when these hold for every case in `warp`, so the tests
+//! need a specification checkout: `WARPBOOT_SPEC` points at one, and CI's
+//! corpus job sets it. Without one they fail and say why, rather than passing:
+//! a green suite must not claim a property it never checked, and the `check`
+//! job runs the rest of the suite with `-- --skip requires_spec_`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use warpboot::{parser, printer};
 
-fn spec_root() -> Option<PathBuf> {
-    let root = std::env::var_os("WARPBOOT_SPEC").map(PathBuf::from)?;
+fn spec_root() -> PathBuf {
+    let Some(root) = std::env::var_os("WARPBOOT_SPEC").map(PathBuf::from) else {
+        panic!(
+            "WARPBOOT_SPEC is unset, so there is no corpus here and this test has nothing to \
+             check. Point WARPBOOT_SPEC at a `warp` checkout, or run the rest of the suite \
+             without them: `cargo test --all-targets -- --skip requires_spec_`"
+        );
+    };
     let root = root.canonicalize().unwrap_or(root);
     assert!(
         root.join("examples").is_dir() && root.join("tests").is_dir(),
         "{} is not a `warp` checkout: it has no `examples/` and `tests/`",
         root.display()
     );
-    Some(root)
+    root
 }
 
 fn warp_files(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -40,10 +47,7 @@ fn warp_files(dir: &Path, files: &mut Vec<PathBuf>) {
 
 /// Every case that parses cleanly, with the text it came from.
 fn corpus() -> Vec<(PathBuf, String)> {
-    let Some(root) = spec_root() else {
-        eprintln!("WARPBOOT_SPEC is unset, so there is no corpus here to print");
-        return Vec::new();
-    };
+    let root = spec_root();
 
     let mut files = Vec::new();
     for corpus in ["examples", "tests"] {
@@ -74,7 +78,7 @@ fn corpus() -> Vec<(PathBuf, String)> {
 }
 
 #[test]
-fn parse_of_print_is_the_tree_that_was_printed() {
+fn requires_spec_parse_of_print_is_the_tree_that_was_printed() {
     let cases = corpus();
 
     for (path, source) in cases {
@@ -102,7 +106,7 @@ fn parse_of_print_is_the_tree_that_was_printed() {
 }
 
 #[test]
-fn printing_is_idempotent_over_the_corpus() {
+fn requires_spec_printing_is_idempotent() {
     let cases = corpus();
 
     for (path, source) in cases {
@@ -116,7 +120,7 @@ fn printing_is_idempotent_over_the_corpus() {
 }
 
 #[test]
-fn printing_never_fails() {
+fn requires_spec_printing_never_fails() {
     let cases = corpus();
 
     for (path, source) in cases {
