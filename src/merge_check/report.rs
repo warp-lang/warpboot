@@ -98,6 +98,11 @@ pub struct Answer {
 
 impl Answer {
     /// An answer that has not decided anything yet.
+    ///
+    /// All four revisions are computed under the merge base's package name, so
+    /// they are comparable: a checkout directory names a package when no
+    /// manifest does, and a worktree's directory is not the same on both sides
+    /// of a merge.
     pub(crate) fn new(common: &Tree, ours: &Tree, theirs: &Tree, merge: &Tree) -> Self {
         let name = &common.name;
         Self {
@@ -290,6 +295,10 @@ impl Finding {
     }
 
     /// The object of [contract §6] with an item span ([decision 0005]).
+    ///
+    /// The span covers the item as the refused side prints it: a finding about
+    /// two divergent trees cannot be exact in both, and the side whose edit was
+    /// refused is the one a client would retry from.
     ///
     /// [decision 0005]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0005-a-span-names-an-item-or-a-file.md
     pub fn to_json(&self) -> Value {
