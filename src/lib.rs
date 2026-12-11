@@ -7,11 +7,13 @@
 //!
 //! [toolchain contract]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 
+pub mod canonical;
 pub mod cli;
 pub mod contract;
 pub mod corpus;
 pub mod diagnostic;
 pub mod files;
+pub mod identity;
 pub mod lexer;
 pub mod parser;
 pub mod printer;
