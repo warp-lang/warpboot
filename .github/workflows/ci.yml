@@ -45,6 +45,10 @@ jobs:
         env:
           WARPBOOT_SPEC: spec
         run: cargo test --test truncation
+      - name: every case survives its own print
+        env:
+          WARPBOOT_SPEC: spec
+        run: cargo test --test roundtrip
 
   spec:
     name: SPEC.lock pins a commit in warp

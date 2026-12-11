@@ -14,6 +14,7 @@ pub mod diagnostic;
 pub mod files;
 pub mod lexer;
 pub mod parser;
+pub mod printer;
 pub mod rpc;
 pub mod spec;
 pub mod tree;

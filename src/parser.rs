@@ -18,6 +18,18 @@ use crate::tree::{
     TypeItem, TypeParam, Variant,
 };
 
+/// Parses `source`, which is what a client holding text needs (contract §4's
+/// `parse` operation): the tree, and every place the conversion was not exact.
+pub fn parse_text(file: &str, source: &str) -> (File, Vec<Diagnostic>) {
+    let (tokens, lexical) = lexer::lex(file, source);
+    let (tree, parsed) = parse(file, source, &tokens);
+    let mut diagnostics = lexical;
+    if diagnostics.is_empty() {
+        diagnostics = parsed;
+    }
+    (tree, diagnostics)
+}
+
 /// Parses a file from the tokens the lexer produced for `source`.
 pub fn parse(file: &str, source: &str, tokens: &[Token]) -> (File, Vec<Diagnostic>) {
     let mut parser = Parser {
@@ -778,8 +790,11 @@ impl<'a> Parser<'a> {
 
     fn unary(&mut self) -> Expr {
         if self.at_keyword("try") {
+            // `try` applies to the whole expression to its right (§5), so its
+            // operand is an or-expression rather than a unary one: `try a + b`
+            // is `try (a + b)`.
             self.bump();
-            return Expr::Try(Box::new(self.unary()));
+            return Expr::Try(Box::new(self.or()));
         }
         if self.at_punct("!") {
             self.bump();
@@ -2352,6 +2367,29 @@ example \"doubles\" {
                 fields: None
             }
         );
+    }
+
+    #[test]
+    fn try_applies_to_the_whole_expression_to_its_right() {
+        let function = function(
+            "module a
+
+fn f() -> Int {
+    try g() + 1
+}
+",
+        );
+
+        let Some(Expr::Try(inner)) = function.body.value.as_deref() else {
+            panic!("{:?}", function.body.value);
+        };
+        assert!(matches!(
+            **inner,
+            Expr::Binary {
+                op: BinaryOp::Add,
+                ..
+            }
+        ));
     }
 
     #[test]
