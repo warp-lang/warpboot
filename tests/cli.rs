@@ -113,14 +113,94 @@ fn serve_refuses_a_major_from_the_client_with_an_error_object() {
     assert_eq!(answer["error"]["code"], -32001);
 }
 
-#[test]
-fn check_says_plainly_that_it_has_nothing_to_run_yet() {
-    let output = warpboot(&["check", "--json"]);
+/// A directory of a test's own, removed when the test is done with it.
+struct Tree(std::path::PathBuf);
 
-    assert_eq!(output.status.code(), Some(3));
-    assert!(stderr(&output).contains("M1"), "{}", stderr(&output));
+impl Tree {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("warpboot-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a temporary tree");
+        Tree(path)
+    }
+
+    fn write(&self, name: &str, contents: &str) {
+        let path = self.0.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("a parent directory");
+        }
+        std::fs::write(&path, contents).expect("a source file");
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().expect("a UTF-8 path").to_owned()
+    }
+
+    fn root(&self) -> String {
+        self.0.to_str().expect("a UTF-8 path").to_owned()
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_clean_file_checks_ok() {
+    let tree = Tree::new("clean");
+    tree.write("a.warp", "module a\n");
+
+    let output = warpboot(&["check", "--json", &tree.path("a.warp")]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let report: serde_json::Value =
-        serde_json::from_str(stdout(&output).trim()).expect("a JSON object");
-    assert_eq!(report["error"]["code"], "not-implemented");
-    assert_eq!(report["contract"], "2.0.0");
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["diagnostics"], serde_json::json!([]));
+}
+
+#[test]
+fn a_missing_final_newline_is_a_diagnostic_and_exit_1() {
+    let tree = Tree::new("newline");
+    tree.write("a.warp", "module a");
+
+    let output = warpboot(&["check", "--json", &tree.path("a.warp")]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "errors");
+    assert_eq!(report["diagnostics"][0]["code"], "WARP-E0011");
+    assert_eq!(report["diagnostics"][0]["span"]["file"], "a.warp");
+    assert!(report["diagnostics"][0].get("item").is_none());
+    assert!(report["diagnostics"][0].get("fix").is_none());
+}
+
+#[test]
+fn a_tree_is_checked_file_by_file() {
+    let tree = Tree::new("tree");
+    tree.write("good.warp", "module good\n");
+    tree.write("nested/bad.warp", "module nested.bad");
+
+    let output = warpboot(&["check", "--json", &tree.root()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["checked"], 2);
+    assert_eq!(report["diagnostics"].as_array().expect("an array").len(), 1);
+    assert_eq!(report["diagnostics"][0]["span"]["file"], "nested/bad.warp");
+}
+
+#[test]
+fn a_path_that_does_not_exist_is_incomplete_and_exit_3() {
+    let output = warpboot(&["check", "--json", "no-such-directory-anywhere"]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "incomplete");
 }
