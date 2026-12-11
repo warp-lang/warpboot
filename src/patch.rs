@@ -21,7 +21,10 @@
 mod delete;
 mod rename;
 mod replace;
+mod session;
 mod state;
+
+pub use session::Session;
 
 use std::fmt;
 use std::io;
