@@ -31,7 +31,7 @@ If you are blocked on an issue, say so on the issue and stop. Do not silently wi
 - **Title:** matches the change and repeats its issue's type prefix, e.g. `BUG: Print a trailing comma on broken argument lists`.
 - **Description:** `Closes #<n>`, then what changed, which diagnostics or contract objects differ, and how a reviewer can verify it. Include the before and after objects when diagnostics change.
 - **Size:** the smallest change that resolves the issue.
-- **Checks:** run formatting, the build, and the test suite before opening the PR, and say in the description what you ran and what it printed. Never claim a check passed that you did not run. A new test that reproduces the issue is part of the fix.
+- **Checks:** run formatting, the build, and the test suite before opening the PR, and say in the description what you ran and what it printed. The tests that read the corpus need a `warp` checkout: `WARPBOOT_SPEC=<checkout> cargo test --all-targets` runs everything, and without one `cargo test --all-targets -- --skip requires_spec_` runs everything that does not need it. Never claim a check passed that you did not run. A new test that reproduces the issue is part of the fix.
 
 ## Bootstrap rules
 
