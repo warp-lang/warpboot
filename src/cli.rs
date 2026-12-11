@@ -13,8 +13,8 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 
 use crate::contract;
+use crate::corpus;
 use crate::files;
-use crate::lexer;
 use crate::rpc;
 
 /// Everything succeeded and the tree has no diagnostics (contract §9).
@@ -37,6 +37,10 @@ pub enum Command {
     Check(Check),
     /// Run the long-lived session on stdin and stdout.
     Serve(Serve),
+    /// Run the corpus under a directory ([corpus.md] §5).
+    ///
+    /// [corpus.md]: https://github.com/warp-lang/warp/blob/main/docs/corpus.md
+    Corpus(Corpus),
 }
 
 /// `warpboot check [--json] [--contract <version>] [path]...`
@@ -48,6 +52,15 @@ pub struct Check {
     pub contract: Option<String>,
     /// The paths to check; empty means the current directory.
     pub paths: Vec<PathBuf>,
+}
+
+/// `warpboot corpus [--contract <version>] <dir>`
+#[derive(Debug, PartialEq, Eq)]
+pub struct Corpus {
+    /// The contract version the client was written against.
+    pub contract: Option<String>,
+    /// The directory whose cases are run.
+    pub dir: PathBuf,
 }
 
 /// `warpboot serve [--contract <version>]`
@@ -76,6 +89,7 @@ where
         "help" | "--help" | "-h" => Ok(Command::Help),
         "check" => parse_check(rest),
         "serve" => parse_serve(rest),
+        "corpus" => parse_corpus(rest),
         other => Err(format!("unknown command `{other}`")),
     }
 }
@@ -104,6 +118,35 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
     }
 
     Ok(Command::Check(check))
+}
+
+fn parse_corpus(args: &[String]) -> Result<Command, String> {
+    let mut contract = None;
+    let mut dir = None;
+
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--contract" => {
+                contract = Some(
+                    args.next()
+                        .ok_or("`--contract` needs a version, e.g. `--contract 1.0.0`")?
+                        .clone(),
+                );
+            }
+            path if path.starts_with('-') => return Err(format!("unknown option `{path}`")),
+            _ if dir.is_some() => {
+                return Err("`corpus` runs one directory at a time".to_owned());
+            }
+            path => dir = Some(PathBuf::from(path)),
+        }
+    }
+
+    let Some(dir) = dir else {
+        return Err("`corpus` needs a directory of cases, e.g. `corpus tests`".to_owned());
+    };
+
+    Ok(Command::Corpus(Corpus { contract, dir }))
 }
 
 fn parse_serve(args: &[String]) -> Result<Command, String> {
@@ -144,6 +187,14 @@ pub fn execute(command: Command) -> ExitCode {
                 }
             }
             run_check(&check)
+        }
+        Command::Corpus(corpus) => {
+            if let Some(asked) = &corpus.contract {
+                if let Err(why) = contract::accept_contract(asked) {
+                    return fail(why.to_string());
+                }
+            }
+            run_corpus(&corpus)
         }
         Command::Serve(serve) => {
             if let Some(asked) = &serve.contract {
@@ -194,17 +245,7 @@ fn run_check(check: &Check) -> ExitCode {
     for (root, path) in &files {
         let shown = files::display_path(root, path);
         match std::fs::read(path) {
-            Ok(bytes) => {
-                let mut found = files::check(&shown, &bytes);
-
-                if found.is_empty() {
-                    if let Ok(source) = std::str::from_utf8(&bytes) {
-                        found.extend(lexer::lex(&shown, source).1);
-                    }
-                }
-
-                diagnostics.extend(found);
-            }
+            Ok(bytes) => diagnostics.extend(files::diagnose(&shown, &bytes)),
             Err(error) => {
                 incomplete.push(json!({ "path": shown, "because": error.to_string() }));
             }
@@ -273,6 +314,35 @@ fn print_version() {
     println!("spec {}", crate::spec::pinned_commit());
 }
 
+/// Runs every case under the given directory, one JSON object per case (§5).
+fn run_corpus(corpus: &Corpus) -> ExitCode {
+    let run = match corpus::run(&corpus.dir) {
+        Ok(run) => run,
+        Err(error) => {
+            return fail(format!("{}: {error}", display(&corpus.dir)));
+        }
+    };
+
+    for outcome in &run.outcomes {
+        println!("{}", outcome.to_json());
+    }
+
+    for mismatch in &run.mismatches {
+        eprintln!("warpboot: {}: {}", mismatch.case, mismatch.detail);
+    }
+
+    if run.mismatches.is_empty() {
+        return ExitCode::from(EXIT_OK);
+    }
+
+    eprintln!(
+        "warpboot: {} of {} cases differ",
+        run.mismatches.len(),
+        run.outcomes.len()
+    );
+    ExitCode::from(EXIT_DIAGNOSTICS)
+}
+
 fn print_help() {
     println!("warpboot {}", env!("CARGO_PKG_VERSION"));
     println!();
@@ -282,6 +352,7 @@ fn print_help() {
     println!("  version                      print the versions this compiler speaks");
     println!("  check [--json] [path]...     check the tree at a path, or here");
     println!("  serve                        speak JSON-RPC 2.0 over stdin and stdout");
+    println!("  corpus <dir>                 run every case of a corpus under a directory");
     println!("  help                         print this message");
     println!();
     println!("options:");

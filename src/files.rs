@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
+use crate::lexer;
 
 /// The extension a Warp source file has ([files.md] §1).
 pub const EXTENSION: &str = "warp";
@@ -47,6 +48,23 @@ fn walk(path: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Every diagnostic a file has, given the path a client should see.
+///
+/// File-level checks come first, and lexing follows only if they found nothing:
+/// offsets into a file that failed before it became text would be a guess, so a
+/// file that is not text is reported once and not read further.
+pub fn diagnose(file: &str, bytes: &[u8]) -> Vec<Diagnostic> {
+    let mut diagnostics = check(file, bytes);
+
+    if diagnostics.is_empty() {
+        if let Ok(source) = std::str::from_utf8(bytes) {
+            diagnostics.extend(lexer::lex(file, source).1);
+        }
+    }
+
+    diagnostics
 }
 
 /// Checks one file's bytes, given the path a client should see.
