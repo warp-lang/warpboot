@@ -46,8 +46,14 @@ fn version_prints_the_versions_the_compiler_speaks() {
     assert!(output.status.success(), "version should exit 0");
     let text = stdout(&output);
     assert!(text.contains("language 0.1.0"), "{text}");
-    assert!(text.contains("contract 2.0.0"), "{text}");
-    assert!(text.contains("spec be2df1f"), "{text}");
+    assert!(
+        text.contains(&format!("contract {}", warpboot::contract::CONTRACT)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("spec {}", &warpboot::spec::pinned_commit()[..7])),
+        "{text}"
+    );
 }
 
 #[test]
@@ -88,7 +94,7 @@ fn serve_answers_the_handshake_over_a_pipe() {
     assert_eq!(lines.len(), 2, "{lines:?}");
 
     let hello: serde_json::Value = serde_json::from_str(lines[0]).expect("a JSON object");
-    assert_eq!(hello["result"]["contract"], "2.0.0");
+    assert_eq!(hello["result"]["contract"], warpboot::contract::CONTRACT);
     assert_eq!(hello["result"]["language"], "0.1.0");
 }
 
