@@ -62,3 +62,40 @@ jobs:
           git -C spec remote add origin https://github.com/warp-lang/warp
           git -C spec fetch --quiet --depth 1 origin "$sha"
           test "$(git -C spec rev-parse FETCH_HEAD)" = "$sha"
+
+  # The structural merge check ([decision 0004], repositories.md §5): the merge
+  # GitHub made is re-derived from its merge base and its two parents, and the
+  # printed result must be the tree the merge holds. A pull request whose branch
+  # is up to date has no merge commit and the check says *not applicable* — `0`
+  # with a status object, never a silent pass — and so does a tree that holds no
+  # Warp source, which is every tree in this repository today.
+  merge:
+    name: structural merge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --quiet
+      - name: fetch the merge GitHub made, if it made one
+        id: merge
+        run: |
+          if git fetch --quiet origin "+refs/pull/${{ github.event.pull_request.number }}/merge:refs/merge-check/result"; then
+            echo "made=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "made=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: check the merge against its two parents
+        run: |
+          if [ "${{ steps.merge.outputs.made }}" != "true" ]; then
+            ./target/debug/warpboot merge-check --json . . .
+            exit 0
+          fi
+          common="$(git merge-base refs/merge-check/result^1 refs/merge-check/result^2)"
+          git worktree add --quiet --detach .merge/common "$common"
+          git worktree add --quiet --detach .merge/ours refs/merge-check/result^1
+          git worktree add --quiet --detach .merge/theirs refs/merge-check/result^2
+          git worktree add --quiet --detach .merge/merged refs/merge-check/result
+          ./target/debug/warpboot merge-check --json \
+            .merge/common .merge/ours .merge/theirs --merge .merge/merged
