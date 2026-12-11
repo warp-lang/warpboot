@@ -1,55 +1,42 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/warp-lang/.github/main/profile/warp-logo-white.svg">
-    <img src="https://raw.githubusercontent.com/warp-lang/.github/main/profile/warp-logo.svg" alt="Warp" width="260">
+    <img src="https://raw.githubusercontent.com/warp-lang/.github/main/profile/warp-logo.svg" alt="Warp" width="240">
   </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/warp-lang/warpboot/actions/workflows/ci.yml"><img src="https://github.com/warp-lang/warpboot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
 # warpboot
 
-The bootstrap compiler for [Warp](https://github.com/warp-lang/warp), written in Rust.
+`warpboot` is the bootstrap compiler for [Warp](https://github.com/warp-lang/warp): the Rust implementation that runs [`warpc`](https://github.com/warp-lang/warpc) until `warpc` can build itself.
 
-Warp is a statically typed, compiled language designed to be written mostly by AI agents working in parallel and reviewed by humans. `warpboot` is the smallest thing that can run Warp: it implements the [toolchain contract](https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md) for the subset of the language that [`warpc`](https://github.com/warp-lang/warpc) needs, so that `warpc` can be written in Warp and then build itself.
+**Status: building.** The lexer, parser, printer, corpus harness, and item identity are in and pass 116 tests; checking and evaluation are not. The [roadmap](https://github.com/warp-lang/warp/blob/main/docs/roadmap.md) names each milestone and the criteria it exits on.
 
-**Status: skeleton.** The crate builds, the contract's version handshake exists, and `SPEC.lock` pins the specification commit. There is no parser, checker, or evaluator yet; the milestones from skeleton to `warpc` building itself are in the [roadmap](https://github.com/warp-lang/warp/blob/main/docs/roadmap.md).
+## Start here
 
-## Why this repository exists
+| Read | What it covers |
+| --- | --- |
+| [The toolchain contract](https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md) | What this compiler answers, over the command line and over `serve`. |
+| [The grammar](https://github.com/warp-lang/warp/blob/main/docs/grammar.md) | The syntax the parser accepts and the tree the printer reproduces. |
+| [The corpus](https://github.com/warp-lang/warp/blob/main/docs/corpus.md) | How a case is written, and how it is compared. |
+| [How the repositories work](https://github.com/warp-lang/warp/blob/main/docs/repositories.md) | The pin in `SPEC.lock`, the parity rule, and what a merge requires. |
+| [Decision 0001](https://github.com/warp-lang/warp/blob/main/docs/decisions/0001-bootstrap-compiler-in-rust.md) | Why this compiler is in Rust, and when it stops changing. |
+| [AGENTS.md](AGENTS.md) | The rules a change here follows. |
 
-Writing the first compiler in Warp leaves nothing to build it with, and writing `warpc` in Rust permanently would leave the compiler as the one large Warp program never written in Warp. So: a small Rust compiler, a `warpc` written in Warp, and this one frozen once it has done its job. The reasoning, the alternatives, and what would reverse the decision are in [decision 0001](https://github.com/warp-lang/warp/blob/main/docs/decisions/0001-bootstrap-compiler-in-rust.md).
+## What works today
 
-## What it has to do
-
-Only enough Warp to express a compiler:
-
-- parse Warp into the canonical tree, and print it back,
-- apply structural patches and expose them over the contract,
-- check: names, types, effects, contracts,
-- report diagnostics as the contract's objects, with stable codes and machine-applicable fixes,
-- evaluate Warp, so `warpc` runs.
-
-Everything beyond that is out of scope until `warpc` needs it, and a feature `warpc` does not need is a feature this repository does not want.
-
-## How it relates to the other repositories
-
-- The specification, the syntax rules, the contract, and the corpus live in [warp-lang/warp](https://github.com/warp-lang/warp).
-- This repository records the specification commit it implements against in `SPEC.lock`, and CI checks out exactly that commit.
-- While both implementations exist, both run the corpus and their contract objects are compared exactly. `warpboot` is the reference until `warpc` passes corpus parity, and `warpc` is the reference after — at which point this repository is frozen except for fixes that restore parity.
-
-All of that is defined, once, in [how the repositories work](https://github.com/warp-lang/warp/blob/main/docs/repositories.md).
-
-## Development
+The command line answers `version`, `help`, `check`, `corpus`, and `serve`.
 
 ```
-cargo fmt --all --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo build --all-targets
-cargo test --all-targets
+$ target/debug/warpboot check target/spec/examples/hello/hello.warp
+ok: 1 files checked, 0 diagnostics, 0 unreadable
 ```
 
-Those four are what CI runs, and they are the same four every repository in the project runs.
+`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `serve` speaks the contract's handshake over stdin and stdout. `cargo build --all-targets` and `cargo test --all-targets` build and test the crate.
 
-`SPEC.lock` holds the one line `warp-lang/warp` is pinned at. Moving it is its own issue and its own PR ([how the repositories work](https://github.com/warp-lang/warp/blob/main/docs/repositories.md) §3), and a pin that names a commit CI cannot fetch fails the build rather than passing quietly.
+## License
 
-## Contributing
-
-Every change starts as an issue and lands as its own pull request that closes it. Read [AGENTS.md](AGENTS.md) before opening either.
+MIT. See [LICENSE](LICENSE).
