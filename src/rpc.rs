@@ -8,10 +8,12 @@
 //! [toolchain-api.md]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use crate::contract;
+use crate::merge_check;
 use crate::spec;
 
 /// JSON-RPC's parse error: the line was not JSON.
@@ -20,6 +22,8 @@ pub const PARSE_ERROR: i64 = -32700;
 pub const INVALID_REQUEST: i64 = -32600;
 /// JSON-RPC's method not found.
 pub const METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC's invalid params: the request's params are not the ones the method takes.
+pub const INVALID_PARAMS: i64 = -32602;
 /// The client asked for a contract version this compiler does not speak.
 pub const CONTRACT_NOT_SPOKEN: i64 = -32001;
 
@@ -104,6 +108,16 @@ fn handle(line: &str, exit: &mut u8) -> (Option<Value>, Step) {
             });
             (Some(result(id, body)), Step::Continue)
         }
+        "merge-check" => {
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            match merge_request(&params) {
+                Ok(request) => {
+                    let answer = merge_check::check(&request);
+                    (Some(result(id, answer.to_json())), Step::Continue)
+                }
+                Err(message) => (Some(error(id, INVALID_PARAMS, &message)), Step::Continue),
+            }
+        }
         "shutdown" => {
             *exit = crate::cli::EXIT_OK;
             (Some(result(id, Value::Null)), Step::Stop)
@@ -120,6 +134,41 @@ fn handle(line: &str, exit: &mut u8) -> (Option<Value>, Step) {
             Step::Continue,
         ),
     }
+}
+
+/// Answers `merge-check`'s request, or says why its params are not it.
+///
+/// The params are the CLI's arguments by another name — `base`, `head`, and
+/// `merge` when there is a merge to check — so the two transports answer the same
+/// question with the same object (contract §9).
+fn merge_request(params: &Value) -> Result<merge_check::Request, String> {
+    let tree = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("`merge-check` needs a `{name}` path"))
+    };
+
+    let common = tree("common")?;
+    let ours = tree("ours")?;
+    let theirs = tree("theirs")?;
+    let merge = match params.get("merge") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(path)) => Some(PathBuf::from(path)),
+        Some(_) => return Err("`merge` is a path or null".to_owned()),
+    };
+
+    if let Some(asked) = params.get("contract").and_then(Value::as_str) {
+        contract::accept_contract(asked).map_err(|why| why.to_string())?;
+    }
+
+    Ok(merge_check::Request {
+        common,
+        ours,
+        theirs,
+        merge,
+    })
 }
 
 fn result(id: Value, result: Value) -> Value {
