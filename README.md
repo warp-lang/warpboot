@@ -13,7 +13,7 @@
 
 `warpboot` is the bootstrap compiler for [Warp](https://github.com/warp-lang/warp): the Rust implementation that runs [`warpc`](https://github.com/warp-lang/warpc) until `warpc` can build itself.
 
-**Status: building.** The lexer, parser, printer, corpus harness, and item identity are in and pass 116 tests; checking and evaluation are not. The [roadmap](https://github.com/warp-lang/warp/blob/main/docs/roadmap.md) names each milestone and the criteria it exits on.
+**Status: building.** The lexer, parser, printer, corpus harness, item identity, patches, and the structural merge check are in and pass 192 tests; checking and evaluation are not. The [roadmap](https://github.com/warp-lang/warp/blob/main/docs/roadmap.md) names each milestone and the criteria it exits on.
 
 ## Start here
 
@@ -28,14 +28,14 @@
 
 ## What works today
 
-The command line answers `version`, `help`, `check`, `corpus`, and `serve`.
+The command line answers `version`, `help`, `check`, `corpus`, `merge-check`, and `serve`.
 
 ```
 $ target/debug/warpboot check target/spec/examples/hello/hello.warp
 ok: 1 files checked, 0 diagnostics, 0 unreadable
 ```
 
-`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `serve` speaks the contract's handshake over stdin and stdout.
+`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `merge-check` asks whether a merge is the merge of the two trees it joined, and `serve` speaks the contract's handshake and the same question over stdin and stdout.
 
 The four gates every change passes are the four commands CI runs:
 
