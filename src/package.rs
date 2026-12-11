@@ -1,0 +1,497 @@
+//! A package: the directory a revision is computed over ([files.md] §3).
+//!
+//! A revision identifies a state of the whole tree ([identity.md] §6), so it
+//! needs a state to identify: every `.warp` file under one root, each becoming
+//! the module its path names, each item carrying the ID its record gives it or
+//! the birth it would be registered with. Reading never writes ([identity.md]
+//! §4), and a module that cannot be read contributes its diagnostics and no
+//! items rather than a guess at what it meant.
+//!
+//! [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
+//! [identity.md]: https://github.com/warp-lang/warp/blob/main/docs/identity.md
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::diagnostic::Diagnostic;
+use crate::files;
+use crate::identity::{self, Registry};
+use crate::lexer;
+use crate::parser;
+use crate::tree::Item;
+
+/// The manifest that makes a directory the module root of a package.
+pub const MANIFEST: &str = "warp.toml";
+
+/// One package, as a client at one path sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    root: PathBuf,
+    name: String,
+    modules: Vec<Module>,
+}
+
+/// One module, which is one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Module {
+    /// The module path, from the file's location ([files.md] §2).
+    pub path: String,
+    /// The file, relative to the package root, with `/`.
+    pub file: String,
+    /// Its items, in source order, each with its ID and digest.
+    pub items: Vec<Assigned>,
+    /// Why the file did not become a tree, if it did not.
+    pub problems: Vec<Diagnostic>,
+}
+
+/// One item, named by the identity rules rather than by its position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assigned {
+    /// Its `w1:` ID.
+    pub id: String,
+    /// Its `sha256:` digest ([identity.md] §5).
+    pub digest: String,
+    /// Whether the package's `ids/` already holds its record.
+    pub registered: bool,
+    /// The item itself.
+    pub item: Item,
+}
+
+impl Package {
+    /// Reads every module under `path`.
+    ///
+    /// `path` is a package root, or a single file, which is then its own
+    /// package with the file's stem as its name and module path ([files.md] §3).
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let (root, name, single) = locate(path)?;
+        let registry = Registry::read(&root)?;
+
+        let mut modules = Vec::new();
+        for file in files::collect(&root)? {
+            let shown = files::display_path(&root, &file);
+            let module_path = match &single {
+                Some(stem) => stem.clone(),
+                None => module_path_of(&shown),
+            };
+
+            let bytes = fs::read(&file)?;
+            let (tree, problems) = read_tree(&shown, &bytes);
+            let items = match tree {
+                Some(tree) => {
+                    let assigned = registry.assign(&module_path, &tree.items);
+                    assigned
+                        .into_iter()
+                        .zip(tree.items)
+                        .map(|(assigned, item)| Assigned {
+                            id: assigned.id,
+                            digest: identity::item_digest(&item),
+                            registered: assigned.registered,
+                            item,
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+
+            modules.push(Module {
+                path: module_path,
+                file: shown,
+                items,
+                problems,
+            });
+        }
+
+        modules.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(Self {
+            root,
+            name,
+            modules,
+        })
+    }
+
+    /// The package root.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The package name, which a revision covers ([identity.md] §6).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The modules, sorted by path.
+    pub fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+
+    /// The revision of this state ([identity.md] §6).
+    pub fn revision(&self) -> String {
+        let modules: Vec<(String, Vec<(String, String)>)> = self
+            .modules
+            .iter()
+            .map(|module| {
+                let items = module
+                    .items
+                    .iter()
+                    .map(|assigned| (assigned.id.clone(), assigned.digest.clone()))
+                    .collect();
+                (module.path.clone(), items)
+            })
+            .collect();
+
+        identity::revision(&self.name, &modules)
+    }
+
+    /// The module a path names, if the package has one.
+    pub fn module(&self, path: &str) -> Option<&Module> {
+        self.modules.iter().find(|module| module.path == path)
+    }
+
+    /// The item an ID names, and the module it is in.
+    pub fn item(&self, id: &str) -> Option<(&Module, &Assigned)> {
+        self.modules.iter().find_map(|module| {
+            module
+                .items
+                .iter()
+                .find(|assigned| assigned.id == id)
+                .map(|assigned| (module, assigned))
+        })
+    }
+
+    /// Every item with no record yet, which a patch would register.
+    pub fn unregistered(&self) -> Vec<(&Module, &Assigned)> {
+        self.modules
+            .iter()
+            .flat_map(|module| {
+                module
+                    .items
+                    .iter()
+                    .filter(|assigned| !assigned.registered)
+                    .map(move |assigned| (module, assigned))
+            })
+            .collect()
+    }
+}
+
+/// The root, the package name, and the stem when `path` is a single file.
+fn locate(path: &Path) -> io::Result<(PathBuf, String, Option<String>)> {
+    if path.is_file() {
+        let stem = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let root = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        return Ok((root, stem.clone(), Some(stem)));
+    }
+
+    let root = path.to_path_buf();
+    let name = match manifest_name(&root)? {
+        Some(name) => name,
+        None => directory_name(&root)?,
+    };
+    Ok((root, name, None))
+}
+
+/// The package name a manifest declares, if it declares one.
+fn manifest_name(root: &Path) -> io::Result<Option<String>> {
+    let path = root.join(MANIFEST);
+    if !path.is_file() {
+        return Ok(None);
+    }
+
+    let text = fs::read_to_string(path)?;
+    Ok(text.lines().find_map(|line| {
+        let line = line.trim();
+        if line.starts_with('#') {
+            return None;
+        }
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "name" {
+            return None;
+        }
+        let value = value.trim();
+        value
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(str::to_owned)
+    }))
+}
+
+/// `a::b` for `a/b.warp` ([files.md] §2).
+fn module_path_of(file: &str) -> String {
+    let without_extension = file.strip_suffix(".warp").unwrap_or(file);
+    without_extension.replace('/', "::")
+}
+
+/// The name a directory gives a package that declares none.
+fn directory_name(root: &Path) -> io::Result<String> {
+    let absolute = fs::canonicalize(root)?;
+    Ok(absolute
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "package".to_owned()))
+}
+
+/// A file's tree, or the diagnostics that stopped it becoming one.
+fn read_tree(file: &str, bytes: &[u8]) -> (Option<crate::tree::File>, Vec<Diagnostic>) {
+    let problems = files::check(file, bytes);
+    if !problems.is_empty() {
+        return (None, problems);
+    }
+
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return (None, problems);
+    };
+    let (tokens, lexical) = lexer::lex(file, source);
+    if !lexical.is_empty() {
+        return (None, lexical);
+    }
+
+    let (tree, diagnostics) = parser::parse(file, source, &tokens);
+    (Some(tree), diagnostics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::{Kind, Record};
+
+    /// A throwaway package under the system temp directory.
+    struct Tree {
+        root: PathBuf,
+    }
+
+    impl Tree {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir()
+                .join(format!("warpboot-package-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).expect("the temp root is writable");
+            Self { root }
+        }
+
+        fn write(&self, relative: &str, contents: &str) {
+            let path = self.root.join(relative);
+            fs::create_dir_all(path.parent().expect("a file has a directory"))
+                .expect("the file's directory is writable");
+            fs::write(path, contents).expect("the file is writable");
+        }
+
+        fn read(&self) -> Package {
+            Package::read(&self.root).expect("the package reads")
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    const ONE: &str = "module a\n\nfn one() -> Int {\n    1\n}\n";
+    const BOTH: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    2\n}\n";
+    const REVERSED: &str =
+        "module a\n\nfn two() -> Int {\n    2\n}\n\nfn one() -> Int {\n    1\n}\n";
+
+    #[test]
+    fn a_directory_is_made_of_the_modules_its_paths_name() {
+        let tree = Tree::new("modules");
+        tree.write("warp.toml", "name = \"header\"\n");
+        tree.write("a.warp", ONE);
+        tree.write("b/c.warp", "module b::c\n");
+
+        let package = tree.read();
+        assert_eq!(package.name(), "header");
+        let paths: Vec<&str> = package
+            .modules()
+            .iter()
+            .map(|module| module.path.as_str())
+            .collect();
+        assert_eq!(paths, ["a", "b::c"]);
+        assert_eq!(package.modules()[1].file, "b/c.warp");
+        assert!(package.modules()[1].items.is_empty());
+    }
+
+    #[test]
+    fn a_package_without_a_manifest_is_named_by_its_directory() {
+        let tree = Tree::new("unnamed");
+        tree.write("pkg/a.warp", ONE);
+
+        let package = Package::read(&tree.root.join("pkg")).expect("the package reads");
+        assert_eq!(package.name(), "pkg");
+        assert_eq!(package.modules()[0].path, "a");
+    }
+
+    #[test]
+    fn a_single_file_is_its_own_package() {
+        let tree = Tree::new("single");
+        tree.write(
+            "header.warp",
+            "module header\n\nfn parse() -> Int {\n    0\n}\n",
+        );
+
+        let package =
+            Package::read(&tree.root.join("header.warp")).expect("the file is its own package");
+        assert_eq!(package.name(), "header");
+        assert_eq!(package.modules().len(), 1);
+        assert_eq!(package.modules()[0].path, "header");
+        assert_eq!(package.modules()[0].file, "header.warp");
+        assert_eq!(package.modules()[0].items.len(), 1);
+    }
+
+    #[test]
+    fn the_revision_is_the_one_identity_computes() {
+        let tree = Tree::new("revision");
+        tree.write("warp.toml", "name = \"header\"\n");
+        tree.write("a.warp", ONE);
+        tree.write("b.warp", "module b\n");
+
+        let package = tree.read();
+        let modules: Vec<(String, Vec<(String, String)>)> = package
+            .modules()
+            .iter()
+            .map(|module| {
+                (
+                    module.path.clone(),
+                    module
+                        .items
+                        .iter()
+                        .map(|assigned| (assigned.id.clone(), assigned.digest.clone()))
+                        .collect(),
+                )
+            })
+            .collect();
+
+        assert_eq!(package.revision(), identity::revision("header", &modules));
+        assert!(package.revision().starts_with("sha256:"));
+    }
+
+    #[test]
+    fn a_move_inside_a_file_does_not_change_the_revision_but_an_edit_does() {
+        let ordered = Tree::new("ordered");
+        ordered.write("a.warp", BOTH);
+        let reversed = Tree::new("reversed");
+        reversed.write("a.warp", REVERSED);
+        let edited = Tree::new("edited");
+        edited.write(
+            "a.warp",
+            "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    3\n}\n",
+        );
+
+        // The two packages are named by different directories, so both sides of
+        // the comparison are renamed to the package name under test.
+        let before = ordered.read();
+        let after = reversed.read();
+        let changed = edited.read();
+
+        assert_ne!(before.name(), after.name());
+        let same = |left: &Package, right: &Package| {
+            identity::revision("a", &modules_of(left))
+                == identity::revision("a", &modules_of(right))
+        };
+
+        assert!(same(&before, &after), "a move is not a change");
+        assert!(!same(&before, &changed), "an edit is");
+    }
+
+    fn modules_of(package: &Package) -> Vec<(String, Vec<(String, String)>)> {
+        package
+            .modules()
+            .iter()
+            .map(|module| {
+                (
+                    module.path.clone(),
+                    module
+                        .items
+                        .iter()
+                        .map(|assigned| (assigned.id.clone(), assigned.digest.clone()))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_recorded_id_is_used_and_reading_writes_nothing() {
+        let tree = Tree::new("records");
+        tree.write(
+            "a.warp",
+            "module a\n\nfn parse_header() -> Int {\n    0\n}\n",
+        );
+
+        let before = tree.read();
+        let assigned = &before.modules()[0].items[0];
+        assert!(!assigned.registered);
+        let derived = assigned.id.clone();
+
+        let record = Record {
+            kind: Kind::Function,
+            module: "a".to_owned(),
+            birth: "parse_header".to_owned(),
+            ordinal: 0,
+            name: "parse_header".to_owned(),
+            retired: false,
+        };
+        assert_eq!(record.id(), derived);
+        Registry::default()
+            .write(&tree.root, &record)
+            .expect("the record is writable");
+
+        let after = tree.read();
+        assert_eq!(after.modules()[0].items[0].id, derived);
+        assert!(after.modules()[0].items[0].registered);
+        assert!(after.unregistered().is_empty());
+        assert_eq!(
+            after.revision(),
+            before.revision(),
+            "a record is not a change"
+        );
+    }
+
+    #[test]
+    fn an_item_is_found_by_its_id() {
+        let tree = Tree::new("find");
+        tree.write("a.warp", BOTH);
+
+        let package = tree.read();
+        let id = package.modules()[0].items[1].id.clone();
+        let (module, assigned) = package.item(&id).expect("the item exists");
+
+        assert_eq!(module.path, "a");
+        assert_eq!(assigned.item.name(), "two");
+        assert!(package.item("w1:00000000000000000000000000").is_none());
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_reported_and_holds_no_items() {
+        let tree = Tree::new("not-text");
+        tree.write("a.warp", "module a\n");
+        fs::write(tree.root.join("b.warp"), b"module b\n\xff").expect("the file is writable");
+
+        let package = tree.read();
+        let module = package.module("b").expect("the module is still listed");
+
+        assert!(module.items.is_empty());
+        assert_eq!(module.problems[0].code, "WARP-E0009");
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_keeps_the_items_it_recovered() {
+        let tree = Tree::new("recovered");
+        tree.write(
+            "a.warp",
+            "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two( -> Int {\n}\n",
+        );
+
+        let package = tree.read();
+        let module = package.module("a").expect("the module is listed");
+
+        assert!(!module.problems.is_empty());
+        assert_eq!(module.items.len(), 1, "`one` parsed");
+        assert_eq!(module.items[0].item.name(), "one");
+    }
+}

@@ -15,6 +15,7 @@ pub mod diagnostic;
 pub mod files;
 pub mod identity;
 pub mod lexer;
+pub mod package;
 pub mod parser;
 pub mod printer;
 pub mod rpc;
