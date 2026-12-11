@@ -210,3 +210,75 @@ fn a_path_that_does_not_exist_is_incomplete_and_exit_3() {
         serde_json::from_str(stdout(&output).trim()).expect("one response object");
     assert_eq!(report["status"], "incomplete");
 }
+
+#[test]
+fn a_corpus_runs_every_case_and_exits_0() {
+    let tree = Tree::new("corpus-ok");
+    tree.write("cases/clean/a.warp", "module a\n");
+    tree.write("cases/broken/a.warp", "module a\n\nlet x = 1;\n");
+    tree.write(
+        "cases/broken/expected.json",
+        &format!(
+            "{{\"contract\": \"{}\", \"diagnostics\": [{}]}}",
+            warpboot::contract::CONTRACT,
+            semicolon("a.warp", 19)
+        ),
+    );
+
+    let output = warpboot(&["corpus", &tree.path("cases")]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let lines: Vec<serde_json::Value> = stdout(&output)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one object per case"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{}", stdout(&output));
+    assert_eq!(lines[0]["case"], "cases/broken");
+    assert_eq!(lines[0]["status"], "errors");
+    assert_eq!(lines[1]["case"], "cases/clean");
+    assert_eq!(lines[1]["status"], "ok");
+}
+
+#[test]
+fn a_corpus_that_disagrees_names_the_case_and_the_field_and_exits_1() {
+    let tree = Tree::new("corpus-wrong");
+    tree.write("cases/broken/a.warp", "module a\n\nlet x = 1;\n");
+    tree.write(
+        "cases/broken/expected.json",
+        &format!(
+            "{{\"contract\": \"{}\", \"diagnostics\": [{}]}}",
+            warpboot::contract::CONTRACT,
+            semicolon("a.warp", 18)
+        ),
+    );
+
+    let output = warpboot(&["corpus", &tree.path("cases")]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stderr(&output);
+    assert!(text.contains("cases/broken"), "{text}");
+    assert!(
+        text.contains("diagnostics[0].span.from: expected 18, got 19"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_corpus_needs_a_directory() {
+    let output = warpboot(&["corpus"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("needs a directory of cases"));
+}
+
+/// The `WARP-E0002` object a case's expected file lists, at `from`.
+fn semicolon(file: &str, from: usize) -> String {
+    format!(
+        "{{\"code\":\"WARP-E0002\",\"severity\":\"error\",\
+         \"span\":{{\"file\":\"{file}\",\"from\":{from},\"to\":{}}},\
+         \"message\":{{\"template\":\"unexpected-semicolon\",\"params\":{{}}}},\
+         \"docs\":\"https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0002.md\",\
+         \"related\":[]}}",
+        from + 1
+    )
+}
