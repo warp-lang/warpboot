@@ -177,7 +177,16 @@ impl Merge {
         commit("ours");
         let ours_sha = rev("HEAD");
 
-        git(&["merge", "--no-edit", "-q", "theirs"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "merge",
+            "--no-edit",
+            "-q",
+            "theirs",
+        ]);
         let merged_sha = rev("HEAD");
 
         let parent = root.parent().expect("the repo has a parent").to_path_buf();

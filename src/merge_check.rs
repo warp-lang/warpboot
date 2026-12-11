@@ -219,7 +219,7 @@ pub fn check(request: &Request) -> Answer {
     }
 
     if common.items() + ours.items() + theirs.items() + merged.items() == 0 {
-        return Answer::nothing_to_check();
+        return Answer::new(&common, &ours, &theirs, &merged).checked_nothing();
     }
 
     let mut findings = soundness::duplicate_ids(&common);

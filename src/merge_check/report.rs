@@ -122,20 +122,19 @@ impl Answer {
         }
     }
 
-    /// The three trees hold no Warp item, so there is nothing to check.
-    pub(crate) fn nothing_to_check() -> Self {
-        Self {
-            because: Some("the three trees hold no Warp item, so there was nothing to check"),
-            ..Self::empty(NOT_APPLICABLE)
-        }
-    }
-
     /// Something the question needs did not read, so the toolchain cannot decide.
     pub(crate) fn could_not_decide(incomplete: Vec<(String, String)>) -> Self {
         Self {
             incomplete,
             ..Self::empty(INCOMPLETE)
         }
+    }
+
+    /// The same answer, with nothing to check and the trees it read to say so.
+    pub(crate) fn checked_nothing(mut self) -> Self {
+        self.status = NOT_APPLICABLE;
+        self.because = Some("the trees hold no Warp item, so there was nothing to check");
+        self
     }
 
     fn empty(status: &'static str) -> Self {
