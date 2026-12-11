@@ -650,20 +650,23 @@ fn pattern_text(pattern: &Pattern) -> String {
             crate::tree::Lit::Bool(value) => value.to_string(),
         },
         Pattern::Bind(name) => name.clone(),
-        Pattern::Variant { name, fields } => match fields {
-            None => name.clone(),
-            Some(fields) => {
-                let fields: Vec<String> = fields
-                    .iter()
-                    .map(|(field, pattern)| match pattern {
-                        Some(Pattern::Bind(bound)) if bound == field => bound.clone(),
-                        Some(pattern) => format!("{}: {}", field, pattern_text(pattern)),
-                        None => field.clone(),
-                    })
-                    .collect();
-                format!("{} {{ {} }}", name, fields.join(", "))
+        Pattern::Variant { path, fields } => {
+            let text = path.join("::");
+            match fields {
+                None => text,
+                Some(fields) => {
+                    let fields: Vec<String> = fields
+                        .iter()
+                        .map(|(field, pattern)| match pattern {
+                            Some(Pattern::Bind(bound)) if bound == field => bound.clone(),
+                            Some(pattern) => format!("{}: {}", field, pattern_text(pattern)),
+                            None => field.clone(),
+                        })
+                        .collect();
+                    format!("{} {{ {} }}", text, fields.join(", "))
+                }
             }
-        },
+        }
         Pattern::Tuple(patterns) => {
             let patterns: Vec<String> = patterns.iter().map(pattern_text).collect();
             if patterns.len() == 1 {
@@ -991,6 +994,16 @@ fn f(x: Int) -> Int {
         );
 
         assert_eq!(text, again);
+    }
+
+    #[test]
+    fn a_pattern_names_a_case_by_the_path_that_declares_it() {
+        let source = "module a\n\nfn f() -> Int {\n    match p {\n        std::IoError => 0\n        a::b::Missing => 1\n    }\n}\n";
+        let text = printed(source);
+
+        assert!(text.contains("        std::IoError => 0\n"), "{text}");
+        assert!(text.contains("        a::b::Missing => 1\n"), "{text}");
+        assert_eq!(text, printed(&text), "a path prints as written, once");
     }
 
     #[test]

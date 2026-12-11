@@ -328,7 +328,10 @@ mod tests {
     }
 
     fn expected(with: &str) -> String {
-        format!("{{\"contract\": \"2.3.0\", \"diagnostics\": [{with}]}}")
+        format!(
+            "{{\"contract\": \"{}\", \"diagnostics\": [{with}]}}",
+            crate::contract::CONTRACT
+        )
     }
 
     /// `A_CASE`'s one diagnostic: the `;` at byte 43.

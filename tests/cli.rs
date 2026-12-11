@@ -100,17 +100,27 @@ fn serve_answers_the_handshake_over_a_pipe() {
 
 #[test]
 fn a_contract_it_does_not_speak_exits_2_without_answering() {
-    let output = serve(&["--contract", "3.0.0"], "");
+    let next = format!(
+        "{}.0.0",
+        warpboot::contract::major(warpboot::contract::CONTRACT).expect("a version") + 1
+    );
+    let output = serve(&["--contract", &next], "");
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("3.0.0"), "{}", stderr(&output));
+    assert!(stderr(&output).contains(&next), "{}", stderr(&output));
 }
 
 #[test]
 fn serve_refuses_a_major_from_the_client_with_an_error_object() {
+    let next = format!(
+        "{}.1.0",
+        warpboot::contract::major(warpboot::contract::CONTRACT).expect("a version") + 1
+    );
     let output = serve(
         &[],
-        r#"{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"contract":"3.1.0"}}"#,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":9,"method":"initialize","params":{{"contract":"{next}"}}}}"#
+        ),
     );
 
     assert_eq!(output.status.code(), Some(2));

@@ -645,9 +645,9 @@ fn pattern(out: &mut String, value: &Pattern) {
             string(out, name);
             out.push('}');
         }
-        Pattern::Variant { name, fields } => {
-            out.push_str("{\"kind\":\"variant\",\"name\":");
-            string(out, name);
+        Pattern::Variant { path, fields } => {
+            out.push_str("{\"kind\":\"variant\",\"path\":");
+            strings(out, path);
             out.push_str(",\"fields\":");
             match fields {
                 None => out.push_str("null"),
@@ -839,5 +839,20 @@ mod tests {
         assert!(function("a").contains(r#"{"kind":"path","path":["a"]}"#));
         assert!(function("a::b").contains(r#"{"kind":"path","path":["a","b"]}"#));
         assert!(!function("a").contains(r#""kind":"name""#));
+    }
+
+    #[test]
+    fn a_case_pattern_carries_a_path_the_way_a_type_does() {
+        let matched = function("match p {\n        std::IoError => 0\n        Empty => 1\n    }");
+
+        assert!(
+            matched.contains(r#"{"kind":"variant","path":["std","IoError"],"fields":null}"#),
+            "{matched}"
+        );
+        assert!(
+            matched.contains(r#"{"kind":"variant","path":["Empty"],"fields":null}"#),
+            "{matched}"
+        );
+        assert!(!matched.contains(r#""kind":"variant","name""#), "{matched}");
     }
 }

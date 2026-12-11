@@ -588,10 +588,10 @@ pub enum Pattern {
     Lit(Lit),
     /// A binding, which is a lower-case name.
     Bind(String),
-    /// A variant, with its fields when it carries them.
+    /// A case, with its fields when it carries them.
     Variant {
-        /// The variant's name.
-        name: String,
+        /// The path that names it: one segment, or the module path that declares it.
+        path: Vec<String>,
         /// The fields, or `None` when the pattern names none.
         fields: Option<Vec<(String, Option<Pattern>)>>,
     },
