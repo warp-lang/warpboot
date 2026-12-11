@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::contract;
 use crate::files;
+use crate::lexer;
 use crate::rpc;
 
 /// Everything succeeded and the tree has no diagnostics (contract §9).
@@ -193,7 +194,17 @@ fn run_check(check: &Check) -> ExitCode {
     for (root, path) in &files {
         let shown = files::display_path(root, path);
         match std::fs::read(path) {
-            Ok(bytes) => diagnostics.extend(files::check(&shown, &bytes)),
+            Ok(bytes) => {
+                let mut found = files::check(&shown, &bytes);
+
+                if found.is_empty() {
+                    if let Ok(source) = std::str::from_utf8(&bytes) {
+                        found.extend(lexer::lex(&shown, source).1);
+                    }
+                }
+
+                diagnostics.extend(found);
+            }
             Err(error) => {
                 incomplete.push(json!({ "path": shown, "because": error.to_string() }));
             }
