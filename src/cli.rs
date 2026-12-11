@@ -10,7 +10,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use serde_json::{Value, json};
+
 use crate::contract;
+use crate::files;
 use crate::rpc;
 
 /// Everything succeeded and the tree has no diagnostics (contract §9).
@@ -139,7 +142,7 @@ pub fn execute(command: Command) -> ExitCode {
                     return fail(why.to_string());
                 }
             }
-            not_implemented("check", check.json)
+            run_check(&check)
         }
         Command::Serve(serve) => {
             if let Some(asked) = &serve.contract {
@@ -158,20 +161,91 @@ pub fn execute(command: Command) -> ExitCode {
     }
 }
 
-/// Reports what has not been built yet, and says so in the contract's shape when
-/// a client asked for JSON. Replaced by the real answer as each milestone lands.
-fn not_implemented(command: &str, json: bool) -> ExitCode {
-    eprintln!("warpboot: `{command}` has nothing to run yet; the parser is milestone M1");
-    if json {
+/// Checks every file named, or every `.warp` file at or under a path.
+///
+/// The answer is one response object (contract §5, §9), whether the client asked
+/// for JSON or for lines: a check is a question with one answer.
+fn run_check(check: &Check) -> ExitCode {
+    let roots: Vec<PathBuf> = if check.paths.is_empty() {
+        vec![PathBuf::from(".")]
+    } else {
+        check.paths.clone()
+    };
+
+    let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut incomplete: Vec<Value> = Vec::new();
+
+    for root in &roots {
+        if !root.exists() {
+            incomplete.push(json!({ "path": display(root), "because": "no such path" }));
+            continue;
+        }
+
+        match files::collect(root) {
+            Ok(found) => files.extend(found.into_iter().map(|path| (root.clone(), path))),
+            Err(error) => {
+                incomplete.push(json!({ "path": display(root), "because": error.to_string() }));
+            }
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    for (root, path) in &files {
+        let shown = files::display_path(root, path);
+        match std::fs::read(path) {
+            Ok(bytes) => diagnostics.extend(files::check(&shown, &bytes)),
+            Err(error) => {
+                incomplete.push(json!({ "path": shown, "because": error.to_string() }));
+            }
+        }
+    }
+
+    let status = if !diagnostics.is_empty() {
+        "errors"
+    } else if !incomplete.is_empty() {
+        "incomplete"
+    } else {
+        "ok"
+    };
+
+    let objects: Vec<Value> = diagnostics
+        .iter()
+        .map(crate::diagnostic::Diagnostic::to_json)
+        .collect();
+
+    if check.json {
         println!(
             "{}",
-            serde_json::json!({
+            json!({
                 "contract": contract::CONTRACT,
-                "error": { "code": "not-implemented", "detail": command },
+                "status": status,
+                "diagnostics": objects,
+                "checked": files.len(),
+                "cached": 0,
+                "incomplete": incomplete,
             })
         );
+    } else {
+        for diagnostic in &diagnostics {
+            println!("{}", diagnostic.to_line());
+        }
+        println!(
+            "{status}: {} files checked, {} diagnostics, {} unreadable",
+            files.len(),
+            diagnostics.len(),
+            incomplete.len()
+        );
     }
-    ExitCode::from(EXIT_INCOMPLETE)
+
+    match status {
+        "errors" => ExitCode::from(EXIT_DIAGNOSTICS),
+        "incomplete" => ExitCode::from(EXIT_INCOMPLETE),
+        _ => ExitCode::from(EXIT_OK),
+    }
+}
+
+fn display(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Reports a command line the compiler will not run, and exits `2`.

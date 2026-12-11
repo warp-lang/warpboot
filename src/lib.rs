@@ -9,6 +9,8 @@
 
 pub mod cli;
 pub mod contract;
+pub mod diagnostic;
+pub mod files;
 pub mod rpc;
 pub mod spec;
 
