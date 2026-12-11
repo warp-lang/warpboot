@@ -412,8 +412,11 @@ fn expr(out: &mut String, value: &Expr) {
             out.push('}');
         }
         Expr::Name(name) => {
-            out.push_str("{\"kind\":\"name\",\"name\":");
-            string(out, name);
+            // A bare identifier and a `::`-separated path are one node
+            // ([grammar.md](https://github.com/warp-lang/warp/blob/main/docs/grammar.md) §7): `a` is a path of one segment, so the encoder
+            // never has to know a path's length before it names the node.
+            out.push_str("{\"kind\":\"path\",\"path\":");
+            strings(out, std::slice::from_ref(name));
             out.push('}');
         }
         Expr::Path(segments) => {
@@ -816,4 +819,25 @@ fn string(out: &mut String, value: &str) {
         }
     }
     out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser;
+
+    /// The canonical bytes of a function whose body is `source`.
+    fn function(source: &str) -> String {
+        let text = format!("module a\n\nfn f() -> Int {{\n    {source}\n}}\n");
+        let (file, diagnostics) = parser::parse_text("a.warp", &text);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        item(&file.items[0])
+    }
+
+    #[test]
+    fn a_bare_identifier_is_a_path_of_one_segment() {
+        assert!(function("a").contains(r#"{"kind":"path","path":["a"]}"#));
+        assert!(function("a::b").contains(r#"{"kind":"path","path":["a","b"]}"#));
+        assert!(!function("a").contains(r#""kind":"name""#));
+    }
 }
