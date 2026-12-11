@@ -85,6 +85,19 @@ impl Item {
         }
     }
 
+    /// Gives the item a new name, which a `rename` edit does (contract §4).
+    pub fn set_name(&mut self, name: &str) {
+        match self {
+            Item::Fn(item) => item.name = name.to_owned(),
+            Item::Type(item) => item.name = name.to_owned(),
+            Item::Error(item) => item.name = name.to_owned(),
+            Item::Const(item) => item.name = name.to_owned(),
+            Item::Primitive(item) => item.name = name.to_owned(),
+            Item::Instruction(item) => item.name = name.to_owned(),
+            Item::Skill(item) => item.name = name.to_owned(),
+        }
+    }
+
     /// The doc text above the item, one line per `//`.
     pub fn doc(&self) -> &[String] {
         match self {

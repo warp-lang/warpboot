@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
 use crate::files;
-use crate::identity::{self, Registry};
+use crate::identity::{self, Record, Registry};
 use crate::lexer;
 use crate::parser;
 use crate::tree::Item;
@@ -54,6 +54,8 @@ pub struct Assigned {
     pub digest: String,
     /// Whether the package's `ids/` already holds its record.
     pub registered: bool,
+    /// The record that gives the item its ID ([identity.md] §3).
+    pub record: Record,
     /// The item itself.
     pub item: Item,
 }
@@ -87,6 +89,7 @@ impl Package {
                             id: assigned.id,
                             digest: identity::item_digest(&item),
                             registered: assigned.registered,
+                            record: assigned.record,
                             item,
                         })
                         .collect()

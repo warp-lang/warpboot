@@ -230,13 +230,16 @@ fn digest_of(bytes: &[u8]) -> String {
     hex
 }
 
-/// One item's ID, and whether the record that gave it exists yet.
+/// One item's ID, the record that names it, and whether that record exists yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignment {
     /// The ID.
     pub id: String,
     /// Whether the tree's records already name it.
     pub registered: bool,
+    /// The record that gives the item its ID: the one on disk, or the one
+    /// registration would write ([identity.md] §4).
+    pub record: Record,
 }
 
 /// Every record a package holds ([identity.md] §3).
@@ -293,19 +296,31 @@ impl Registry {
                         && record.name == name
                         && !record.retired
                 })
-                .map(|(id, _)| id.clone());
+                .map(|(_, record)| record.clone());
 
-            let id = match existing {
-                Some(id) => id,
+            let record = match existing {
+                Some(record) => record,
                 None => {
                     let ordinal = self.free_ordinal(kind, module, name, &claimed);
                     claimed.push((kind, module.to_owned(), name.to_owned(), ordinal));
-                    id(kind, module, name, ordinal)
+                    Record {
+                        kind,
+                        module: module.to_owned(),
+                        birth: name.to_owned(),
+                        ordinal,
+                        name: name.to_owned(),
+                        retired: false,
+                    }
                 }
             };
 
+            let id = record.id();
             let registered = self.records.iter().any(|(known, _)| *known == id);
-            assigned.push(Assignment { id, registered });
+            assigned.push(Assignment {
+                id,
+                registered,
+                record,
+            });
         }
 
         assigned
