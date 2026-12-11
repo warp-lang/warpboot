@@ -28,6 +28,8 @@ pub struct Diagnostic {
     pub from: usize,
     /// One past the last byte of the span.
     pub to: usize,
+    /// The template's parameters, in the order the template names them.
+    pub params: Vec<(&'static str, String)>,
 }
 
 impl Diagnostic {
@@ -45,7 +47,38 @@ impl Diagnostic {
             file: file.into(),
             from,
             to,
+            params: Vec::new(),
         }
+    }
+
+    /// A diagnostic that carries what its template needs to say what happened.
+    pub fn with_params(
+        code: &'static str,
+        template: &'static str,
+        file: impl Into<String>,
+        from: usize,
+        to: usize,
+        params: Vec<(&'static str, String)>,
+    ) -> Self {
+        Self {
+            code,
+            template,
+            file: file.into(),
+            from,
+            to,
+            params,
+        }
+    }
+
+    /// The same diagnostic, with its span moved by `base` bytes.
+    ///
+    /// A string's interpolation is lexed as text of its own, so what comes back
+    /// is measured from the start of that text rather than from the file.
+    pub fn shifted(&self, base: usize) -> Self {
+        let mut shifted = self.clone();
+        shifted.from += base;
+        shifted.to += base;
+        shifted
     }
 
     /// The object a client reads (contract §6, contract 2.x).
@@ -60,7 +93,14 @@ impl Diagnostic {
             "code": self.code,
             "severity": "error",
             "span": { "file": self.file, "from": self.from, "to": self.to },
-            "message": { "template": self.template, "params": {} },
+            "message": {
+                "template": self.template,
+                "params": serde_json::Map::from_iter(
+                    self.params
+                        .iter()
+                        .map(|(name, value)| ((*name).to_owned(), Value::String(value.clone()))),
+                ),
+            },
             "docs": format!("{DOCS}{}.md", self.code),
             "related": [],
         })

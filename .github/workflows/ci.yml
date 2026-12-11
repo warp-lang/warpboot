@@ -41,6 +41,10 @@ jobs:
         run: ./target/debug/warpboot corpus spec/examples
       - name: every test matches its expected file
         run: ./target/debug/warpboot corpus spec/tests
+      - name: the parser survives every truncated token stream
+        env:
+          WARPBOOT_SPEC: spec
+        run: cargo test --test truncation
 
   spec:
     name: SPEC.lock pins a commit in warp
