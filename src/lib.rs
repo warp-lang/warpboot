@@ -11,6 +11,7 @@ pub mod canonical;
 pub mod cli;
 pub mod contract;
 pub mod corpus;
+pub mod decode;
 pub mod diagnostic;
 pub mod files;
 pub mod identity;
