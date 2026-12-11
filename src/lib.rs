@@ -9,6 +9,7 @@
 
 pub mod cli;
 pub mod contract;
+pub mod rpc;
 pub mod spec;
 
 use std::ffi::OsString;
