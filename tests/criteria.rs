@@ -234,7 +234,17 @@ fn a_rename_in_one_branch_and_an_edit_in_another_keep_one_id() {
     );
     commit("a rename in ours");
 
-    git(&["merge", "-q", "--no-edit", "theirs"]);
+    // A merge is a commit, so it needs an author, and CI has no global one.
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "merge",
+        "-q",
+        "--no-edit",
+        "theirs",
+    ]);
 
     assert_eq!(
         item_named(&root, "uno").0,
