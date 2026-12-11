@@ -5,10 +5,13 @@
 //! is why nothing here carries one ([contract §6]).
 //!
 //! Items are the tree's unit and are what a client names by ID; an `example` is
-//! a part of the item it follows rather than an item of its own (§7).
+//! a part of the item it follows rather than an item of its own (§7). Every node
+//! that prints a line owns the remark at the end of it ([decision 0006]), so a
+//! program's comments are part of what it is rather than a list beside it.
 //!
 //! [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
 //! [contract §6]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
+//! [decision 0006]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0006-a-remark-belongs-to-the-node-it-ends.md
 
 /// A file: its `module` declaration and its items, in source order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +23,11 @@ pub struct File {
 }
 
 /// One item of a file.
+///
+/// The variants differ a great deal in size — a function carries a body and an
+/// item does not — and boxing them would hide the shapes §7 is about, so the
+/// tree keeps them inline: it is built once per file and never collected.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     /// A function with a body.
@@ -88,18 +96,6 @@ impl Item {
             Item::Instruction(_) | Item::Skill(_) => &[],
         }
     }
-
-    /// The remarks that follow code inside the item, in source order.
-    pub fn remarks_mut(&mut self) -> Option<&mut Vec<String>> {
-        match self {
-            Item::Fn(item) => Some(&mut item.remarks),
-            Item::Type(item) => Some(&mut item.remarks),
-            Item::Error(item) => Some(&mut item.remarks),
-            Item::Const(item) => Some(&mut item.remarks),
-            Item::Primitive(item) => Some(&mut item.remarks),
-            Item::Instruction(_) | Item::Skill(_) => None,
-        }
-    }
 }
 
 /// A function: everything a reader can see without reading the body, then the body.
@@ -127,8 +123,8 @@ pub struct Fn {
     pub examples: Vec<Example>,
     /// The doc text above the item, one line per `//`.
     pub doc: Vec<String>,
-    /// The remarks after code inside the item.
-    pub remarks: Vec<String>,
+    /// The remark at the end of the item's first line.
+    pub remark: Option<String>,
 }
 
 /// A function declared without a body: the runtime's, not the repository's.
@@ -150,11 +146,11 @@ pub struct Primitive {
     pub examples: Vec<Example>,
     /// The doc text above the item.
     pub doc: Vec<String>,
-    /// The remarks after code inside the item.
-    pub remarks: Vec<String>,
+    /// The remark at the end of the item's line.
+    pub remark: Option<String>,
 }
 
-/// A struct or an enum: exactly one of `struct` and `variants` is populated.
+/// A struct or an enum: exactly one of `fields` and `variants` is populated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeItem {
     /// Whether the item is `pub`.
@@ -171,8 +167,10 @@ pub struct TypeItem {
     pub examples: Vec<Example>,
     /// The doc text above the item.
     pub doc: Vec<String>,
-    /// The remarks after code inside the item.
-    pub remarks: Vec<String>,
+    /// The remark at the end of the item's first line.
+    pub remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub close_remark: Option<String>,
 }
 
 /// One enum variant, with the fields it carries.
@@ -182,6 +180,8 @@ pub struct Variant {
     pub name: String,
     /// The fields it carries.
     pub fields: Vec<Field>,
+    /// The remark at the end of the line the variant starts on.
+    pub remark: Option<String>,
 }
 
 /// One named field of a struct, a variant, or an error case.
@@ -191,6 +191,8 @@ pub struct Field {
     pub name: String,
     /// The field's type.
     pub ty: Ty,
+    /// The remark at the end of the field's line.
+    pub remark: Option<String>,
 }
 
 /// An error case: a type a function may return.
@@ -206,8 +208,10 @@ pub struct ErrorItem {
     pub examples: Vec<Example>,
     /// The doc text above the item.
     pub doc: Vec<String>,
-    /// The remarks after code inside the item.
-    pub remarks: Vec<String>,
+    /// The remark at the end of the item's first line.
+    pub remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub close_remark: Option<String>,
 }
 
 /// A constant.
@@ -225,8 +229,8 @@ pub struct Const {
     pub examples: Vec<Example>,
     /// The doc text above the item.
     pub doc: Vec<String>,
-    /// The remarks after code inside the item.
-    pub remarks: Vec<String>,
+    /// The remark at the end of the item's line.
+    pub remark: Option<String>,
 }
 
 /// An `example` block: evidence for the item it follows.
@@ -236,6 +240,10 @@ pub struct Example {
     pub name: String,
     /// What it runs.
     pub body: Block,
+    /// The remark at the end of the example's first line.
+    pub remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub close_remark: Option<String>,
 }
 
 /// Prose about a module, and optionally about items in it.
@@ -247,6 +255,10 @@ pub struct Instruction {
     pub items: Vec<String>,
     /// The prose.
     pub text: String,
+    /// The remark at the end of the item's first line.
+    pub remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub close_remark: Option<String>,
 }
 
 /// Prose about named items: a procedure, where an `instruction` is a rule.
@@ -258,6 +270,10 @@ pub struct Skill {
     pub items: Vec<String>,
     /// The prose.
     pub text: String,
+    /// The remark at the end of the item's first line.
+    pub remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub close_remark: Option<String>,
 }
 
 /// A type or lifetime parameter.
@@ -298,6 +314,10 @@ pub struct Block {
     pub statements: Vec<Statement>,
     /// The trailing expression, which is the block's value.
     pub value: Option<Box<Expr>>,
+    /// The remark at the end of the line the value sits on.
+    pub value_remark: Option<String>,
+    /// The remark at the end of the line its closing brace sits on.
+    pub remark: Option<String>,
 }
 
 /// One statement of a block. A newline ends it (R3).
@@ -311,15 +331,33 @@ pub enum Statement {
         target: Expr,
         /// What it becomes.
         value: Expr,
+        /// The remark at the end of the statement's line.
+        remark: Option<String>,
     },
     /// An expression whose value is discarded.
-    Expr(Expr),
+    Expr {
+        /// The expression.
+        value: Expr,
+        /// The remark at the end of the statement's line.
+        remark: Option<String>,
+    },
     /// `return`, with an optional value.
-    Return(Option<Expr>),
+    Return {
+        /// The value returned, if any.
+        value: Option<Expr>,
+        /// The remark at the end of the statement's line.
+        remark: Option<String>,
+    },
     /// `break`.
-    Break,
+    Break {
+        /// The remark at the end of the statement's line.
+        remark: Option<String>,
+    },
     /// `continue`.
-    Continue,
+    Continue {
+        /// The remark at the end of the statement's line.
+        remark: Option<String>,
+    },
 }
 
 /// A `let` binding.
@@ -333,6 +371,8 @@ pub struct Let {
     pub ty: Option<Ty>,
     /// The value.
     pub value: Expr,
+    /// The remark at the end of the binding's line.
+    pub remark: Option<String>,
 }
 
 /// An expression.
@@ -535,6 +575,8 @@ pub struct Arm {
     pub pattern: Pattern,
     /// What it evaluates to.
     pub value: Expr,
+    /// The remark at the end of the arm's last line.
+    pub remark: Option<String>,
 }
 
 /// A pattern (§6): a lower-case name binds, an upper-case one names a variant.

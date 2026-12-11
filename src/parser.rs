@@ -38,7 +38,6 @@ pub fn parse(file: &str, source: &str, tokens: &[Token]) -> (File, Vec<Diagnosti
         tokens,
         at: 0,
         diagnostics: Vec::new(),
-        remarks: Vec::new(),
     };
     let tree = parser.file();
     (tree, parser.diagnostics)
@@ -50,8 +49,6 @@ struct Parser<'a> {
     tokens: &'a [Token<'a>],
     at: usize,
     diagnostics: Vec<Diagnostic>,
-    /// Remarks collected while walking, to be attached to the item being parsed.
-    remarks: Vec<String>,
 }
 
 /// What an item starts with, when what follows a doc run is an item.
@@ -107,9 +104,6 @@ impl<'a> Parser<'a> {
                     if let Some(list) = item.examples_mut() {
                         list.push(example);
                     }
-                    if let Some(remarks) = item.remarks_mut() {
-                        remarks.extend(std::mem::take(&mut self.remarks));
-                    }
                 }
                 continue;
             }
@@ -125,7 +119,6 @@ impl<'a> Parser<'a> {
 
     /// One item, given the doc text that precedes it.
     fn item(&mut self, doc: &[String]) -> Option<Item> {
-        self.remarks.clear();
         let public = self.eat_keyword("pub");
 
         let item = if self.at_keyword("fn") {
@@ -172,7 +165,7 @@ impl<'a> Parser<'a> {
             return None;
         }
 
-        let body = self.block()?;
+        let (body, remark) = self.block()?;
         Some(Fn {
             public,
             name,
@@ -185,7 +178,7 @@ impl<'a> Parser<'a> {
             body,
             examples: Vec::new(),
             doc: doc.to_vec(),
-            remarks: std::mem::take(&mut self.remarks),
+            remark,
         })
     }
 
@@ -198,6 +191,7 @@ impl<'a> Parser<'a> {
         self.expect_punct("->", "`->` and a return type")?;
         let returns = self.ty();
         let effects = self.effect_clause();
+        let remark = self.line_remark();
 
         Some(Primitive {
             public,
@@ -208,7 +202,7 @@ impl<'a> Parser<'a> {
             effects,
             examples: Vec::new(),
             doc: doc.to_vec(),
-            remarks: std::mem::take(&mut self.remarks),
+            remark,
         })
     }
 
@@ -217,15 +211,18 @@ impl<'a> Parser<'a> {
         let name = self.type_name()?;
         let type_params = self.type_params();
         self.expect_punct("{", "`{` and a type body")?;
+        let remark = self.line_remark();
 
         let mut fields = Vec::new();
         let mut variants = Vec::new();
+        let mut close_remark = None;
         let open = self.previous().from;
 
         loop {
             self.skip_trivia();
             if self.at_punct("}") {
                 self.bump();
+                close_remark = self.line_remark();
                 break;
             }
             if self.at_eof() {
@@ -235,6 +232,7 @@ impl<'a> Parser<'a> {
 
             if self.at_type_ident() {
                 let name = self.type_name()?;
+                let variant_remark = self.line_remark();
                 let fields = if self.at_punct("{") {
                     let saved = self.at;
                     self.bump();
@@ -252,12 +250,14 @@ impl<'a> Parser<'a> {
                 variants.push(Variant {
                     name,
                     fields: fields.unwrap_or_default(),
+                    remark: variant_remark,
                 });
             } else {
                 let name = self.name()?;
                 self.expect_punct(":", "`:` and a field type")?;
                 let ty = self.ty();
-                fields.push(Field { name, ty });
+                let remark = self.line_remark();
+                fields.push(Field { name, ty, remark });
             }
         }
 
@@ -274,7 +274,8 @@ impl<'a> Parser<'a> {
             variants,
             examples: Vec::new(),
             doc: doc.to_vec(),
-            remarks: std::mem::take(&mut self.remarks),
+            remark,
+            close_remark,
         })
     }
 
@@ -282,11 +283,14 @@ impl<'a> Parser<'a> {
         self.expect_keyword("error")?;
         let name = self.type_name()?;
 
-        let fields = if self.at_punct("{") {
+        let (fields, close_remark, remark) = if self.at_punct("{") {
             self.bump();
-            self.fields("}").unwrap_or_default()
+            let remark = self.line_remark();
+            let fields = self.fields("}").unwrap_or_default();
+            let close_remark = self.line_remark();
+            (fields, close_remark, remark)
         } else {
-            Vec::new()
+            (Vec::new(), None, self.line_remark())
         };
 
         Some(ErrorItem {
@@ -295,7 +299,8 @@ impl<'a> Parser<'a> {
             fields,
             examples: Vec::new(),
             doc: doc.to_vec(),
-            remarks: std::mem::take(&mut self.remarks),
+            remark,
+            close_remark,
         })
     }
 
@@ -306,6 +311,7 @@ impl<'a> Parser<'a> {
         let ty = self.ty();
         self.expect_punct("=", "`=` and the constant's value")?;
         let value = self.expression();
+        let remark = self.line_remark();
 
         Some(Const {
             public,
@@ -314,7 +320,7 @@ impl<'a> Parser<'a> {
             value,
             examples: Vec::new(),
             doc: doc.to_vec(),
-            remarks: std::mem::take(&mut self.remarks),
+            remark,
         })
     }
 
@@ -322,9 +328,17 @@ impl<'a> Parser<'a> {
         self.expect_keyword("instruction")?;
         let name = self.name()?;
         let items = self.governed_items();
+        let remark = self.line_remark();
         let text = self.prose()?;
+        let close_remark = self.line_remark();
 
-        Some(Instruction { name, items, text })
+        Some(Instruction {
+            name,
+            items,
+            text,
+            remark,
+            close_remark,
+        })
     }
 
     fn skill(&mut self) -> Option<Skill> {
@@ -336,9 +350,17 @@ impl<'a> Parser<'a> {
             return None;
         }
         let items = self.governed_items();
+        let remark = self.line_remark();
         let text = self.prose()?;
+        let close_remark = self.line_remark();
 
-        Some(Skill { name, items, text })
+        Some(Skill {
+            name,
+            items,
+            text,
+            remark,
+            close_remark,
+        })
     }
 
     /// `for [a, b]`, or nothing when the item governs its whole module.
@@ -425,9 +447,15 @@ impl<'a> Parser<'a> {
         };
         self.bump();
         let name = unescape(name_token.text, self.diagnostics_sink(), name_token.from);
-        let body = self.block()?;
+        let (body, remark) = self.block()?;
+        let close_remark = body.remark.clone();
 
-        Some(Example { name, body })
+        Some(Example {
+            name,
+            body,
+            remark,
+            close_remark,
+        })
     }
 
     fn fields(&mut self, close: &str) -> Option<Vec<Field>> {
@@ -447,7 +475,8 @@ impl<'a> Parser<'a> {
             let name = self.name()?;
             self.expect_punct(":", "`:` and a field type")?;
             let ty = self.ty();
-            fields.push(Field { name, ty });
+            let remark = self.line_remark();
+            fields.push(Field { name, ty, remark });
         }
     }
 
@@ -570,16 +599,23 @@ impl<'a> Parser<'a> {
 
     // --- statements ---------------------------------------------------------
 
-    fn block(&mut self) -> Option<Block> {
+    /// A block, and the remark at the end of the line its opening brace sits
+    /// on, which belongs to whoever owns that `{` (the item, or the statement
+    /// holding a block expression).
+    fn block(&mut self) -> Option<(Block, Option<String>)> {
         self.expect_punct("{", "`{` opening a block")?;
         let open = self.previous().from;
+        let header = self.line_remark();
         let mut statements = Vec::new();
         let mut value = None;
+        let mut value_remark = None;
+        let mut close_remark = None;
 
         loop {
             self.skip_trivia();
             if self.at_punct("}") {
                 self.bump();
+                close_remark = self.line_remark();
                 break;
             }
             if self.at_eof() {
@@ -599,19 +635,22 @@ impl<'a> Parser<'a> {
                 } else {
                     Some(self.expression())
                 };
-                statements.push(Statement::Return(value));
+                let remark = self.line_remark();
+                statements.push(Statement::Return { value, remark });
                 self.end_of_statement();
                 continue;
             }
             if self.at_keyword("break") {
                 self.bump();
-                statements.push(Statement::Break);
+                let remark = self.line_remark();
+                statements.push(Statement::Break { remark });
                 self.end_of_statement();
                 continue;
             }
             if self.at_keyword("continue") {
                 self.bump();
-                statements.push(Statement::Continue);
+                let remark = self.line_remark();
+                statements.push(Statement::Continue { remark });
                 self.end_of_statement();
                 continue;
             }
@@ -620,27 +659,42 @@ impl<'a> Parser<'a> {
             if self.at_punct("=") {
                 self.bump();
                 let value = self.expression();
+                let remark = self.line_remark();
                 statements.push(Statement::Assign {
                     target: expression,
                     value,
+                    remark,
                 });
                 self.end_of_statement();
                 continue;
             }
             let ended = self.at_end_of_statement();
+            let remark = self.line_remark();
             self.skip_trivia();
             if self.at_punct("}") {
                 value = Some(Box::new(expression));
+                value_remark = remark;
                 continue;
             }
-            statements.push(Statement::Expr(expression));
+            statements.push(Statement::Expr {
+                value: expression,
+                remark,
+            });
             if !ended {
                 self.unexpected(&["the end of the line"]);
                 self.recover_to_line_end();
             }
         }
 
-        Some(Block { statements, value })
+        Some((
+            Block {
+                statements,
+                value,
+                value_remark,
+                remark: close_remark,
+            },
+            header,
+        ))
     }
 
     fn let_statement(&mut self) -> Statement {
@@ -654,12 +708,14 @@ impl<'a> Parser<'a> {
         };
         let _ = self.expect_punct("=", "`=` and the value the binding takes");
         let value = self.expression();
+        let remark = self.line_remark();
 
         Statement::Let(Let {
             mutable,
             name,
             ty,
             value,
+            remark,
         })
     }
 
@@ -955,10 +1011,7 @@ impl<'a> Parser<'a> {
             Kind::Keyword if token.text == "while" => {
                 self.bump();
                 let condition = self.expression();
-                let body = self.block().unwrap_or(Block {
-                    statements: Vec::new(),
-                    value: None,
-                });
+                let body = self.body_block();
                 Expr::While {
                     condition: Box::new(condition),
                     body,
@@ -969,10 +1022,7 @@ impl<'a> Parser<'a> {
                 let pattern = self.pattern();
                 let _ = self.expect_keyword("in");
                 let iterable = self.expression();
-                let body = self.block().unwrap_or(Block {
-                    statements: Vec::new(),
-                    value: None,
-                });
+                let body = self.body_block();
                 Expr::For {
                     pattern,
                     iterable: Box::new(iterable),
@@ -1016,13 +1066,7 @@ impl<'a> Parser<'a> {
                 let _ = self.expect_punct(")", "`)`");
                 first
             }
-            Kind::Punct if token.text == "{" => {
-                let block = self.block().unwrap_or(Block {
-                    statements: Vec::new(),
-                    value: None,
-                });
-                Expr::Block(block)
-            }
+            Kind::Punct if token.text == "{" => Expr::Block(self.body_block()),
             Kind::TypeIdent => {
                 self.bump();
                 if self.at_punct("{") {
@@ -1047,16 +1091,13 @@ impl<'a> Parser<'a> {
     fn if_expression(&mut self) -> Expr {
         let _ = self.expect_keyword("if");
         let condition = self.expression();
-        let then = self.block().unwrap_or(Block {
-            statements: Vec::new(),
-            value: None,
-        });
+        let then = self.body_block();
 
         let otherwise = if self.eat_keyword("else") {
             if self.at_keyword("if") {
                 Some(Box::new(self.if_expression()))
             } else {
-                self.block().map(|block| Box::new(Expr::Block(block)))
+                Some(Box::new(Expr::Block(self.body_block())))
             }
         } else {
             None
@@ -1066,6 +1107,23 @@ impl<'a> Parser<'a> {
             condition: Box::new(condition),
             then,
             otherwise,
+        }
+    }
+
+    /// A block in expression position: the remark on its opening line belongs
+    /// to no node the tree names, so it is misplaced rather than lost (§2.1).
+    fn body_block(&mut self) -> Block {
+        match self.block() {
+            Some((block, header)) => {
+                self.claim_or_misplace(header);
+                block
+            }
+            None => Block {
+                statements: Vec::new(),
+                value: None,
+                value_remark: None,
+                remark: None,
+            },
         }
     }
 
@@ -1098,7 +1156,12 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let value = self.expression();
-            arms.push(Arm { pattern, value });
+            let remark = self.line_remark();
+            arms.push(Arm {
+                pattern,
+                value,
+                remark,
+            });
         }
 
         Expr::Match {
@@ -1475,7 +1538,6 @@ impl<'a> Parser<'a> {
             tokens: &tokens,
             at: 0,
             diagnostics: Vec::new(),
-            remarks: Vec::new(),
         };
         sub.skip_trivia();
         let expression = sub.expression();
@@ -1549,19 +1611,16 @@ impl<'a> Parser<'a> {
             match self.peek().kind {
                 Kind::Newline => self.bump(),
                 Kind::Comment => {
+                    // Reached only by a comment no node claimed: one that is not
+                    // doc text above an item and does not end a line a node owns.
                     let token = *self.peek();
-                    if self.remark_here() {
-                        self.remarks
-                            .push(token.text.trim_start_matches('/').trim().to_owned());
-                    } else {
-                        self.report(
-                            "WARP-E0003",
-                            "misplaced-comment",
-                            token.from,
-                            token.to,
-                            Vec::new(),
-                        );
-                    }
+                    self.report(
+                        "WARP-E0003",
+                        "misplaced-comment",
+                        token.from,
+                        token.to,
+                        Vec::new(),
+                    );
                     self.bump();
                 }
                 _ => break,
@@ -1587,6 +1646,34 @@ impl<'a> Parser<'a> {
     }
 
     // --- diagnostics and recovery -------------------------------------------
+
+    /// The remark at the end of the line just parsed, if there is one.
+    ///
+    /// Called by the node that owns the line, before anything else can consume
+    /// the comment ([decision 0006]).
+    ///
+    /// [decision 0006]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0006-a-remark-belongs-to-the-node-it-ends.md
+    fn line_remark(&mut self) -> Option<String> {
+        if self.peek().kind != Kind::Comment || !self.remark_here() {
+            return None;
+        }
+        let token = *self.peek();
+        self.bump();
+        Some(token.text.trim_start_matches('/').trim().to_owned())
+    }
+
+    /// A remark on a line no node owns is misplaced (§2.1, decision 0006).
+    fn claim_or_misplace(&mut self, remark: Option<String>) {
+        if let Some(remark) = remark {
+            self.report(
+                "WARP-E0003",
+                "misplaced-comment",
+                self.previous().from,
+                self.previous().to,
+                vec![("remark", remark)],
+            );
+        }
+    }
 
     fn report(
         &mut self,
@@ -2164,10 +2251,26 @@ example \"doubles\" {
     }
 
     #[test]
-    fn a_comment_after_code_is_a_remark() {
-        let function = function("module a\n\nfn f() -> Unit {\n    () // the end\n}\n");
+    fn a_comment_after_code_is_a_remark_on_the_node_whose_line_it_ends() {
+        let function = function(
+            "module a\n\nfn f() -> Unit {\n    let x = 1 // the binding\n    x // the value\n}\n",
+        );
 
-        assert_eq!(function.remarks, ["the end"]);
+        match &function.body.statements[0] {
+            Statement::Let(binding) => assert_eq!(binding.remark.as_deref(), Some("the binding")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(function.body.value_remark.as_deref(), Some("the value"));
+    }
+
+    #[test]
+    fn a_remark_on_a_line_no_node_owns_is_misplaced() {
+        assert_eq!(
+            codes(
+                "module a\n\nfn f(x: Bool) -> Int {\n    if x { // which branch\n        1\n    } else {\n        2\n    }\n}\n"
+            ),
+            ["WARP-E0003"]
+        );
     }
 
     #[test]
@@ -2325,8 +2428,10 @@ example \"doubles\" {
             "module a\n\nfn f() -> Int | BadMagic {\n    return error BadMagic { got: 0 }\n}\n",
         );
 
-        let Some(Statement::Return(Some(Expr::ErrorLit { name, fields }))) =
-            function.body.statements.first()
+        let Some(Statement::Return {
+            value: Some(Expr::ErrorLit { name, fields }),
+            ..
+        }) = function.body.statements.first()
         else {
             panic!("{:?}", function.body.statements);
         };
