@@ -13,8 +13,10 @@ pub mod corpus;
 pub mod diagnostic;
 pub mod files;
 pub mod lexer;
+pub mod parser;
 pub mod rpc;
 pub mod spec;
+pub mod tree;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

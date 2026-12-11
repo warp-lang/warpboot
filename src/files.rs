@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
 use crate::lexer;
+use crate::parser;
 
 /// The extension a Warp source file has ([files.md] §1).
 pub const EXTENSION: &str = "warp";
@@ -60,7 +61,12 @@ pub fn diagnose(file: &str, bytes: &[u8]) -> Vec<Diagnostic> {
 
     if diagnostics.is_empty() {
         if let Ok(source) = std::str::from_utf8(bytes) {
-            diagnostics.extend(lexer::lex(file, source).1);
+            let (tokens, lexical) = lexer::lex(file, source);
+            diagnostics.extend(lexical);
+
+            if diagnostics.is_empty() {
+                diagnostics.extend(parser::parse(file, source, &tokens).1);
+            }
         }
     }
 
