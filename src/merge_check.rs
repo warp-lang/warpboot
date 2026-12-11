@@ -10,13 +10,15 @@
 //! Three readings are stated here rather than left implicit, because 0004 and the
 //! contract together do not settle them (each is filed on the specification):
 //!
-//! - **Identity is the text's.** An item's ID is derived from its kind, module
-//!   and current name ([identity.md] §2), never from an `ids/*.id` record: a
-//!   record is a machine-local cache that reading must not require (the crew's
-//!   decision D4, OLI-18), and an answer that depended on a cache would not be
-//!   computable from the three trees 0004 says it needs. A rename therefore reads
-//!   as a deletion and a birth, which is what [identity.md] §1's last row says
-//!   text does.
+//! - **Identity is the records'.** An item's ID is the name of the record that
+//!   names it ([identity.md] §4), read from the `ids/` directory each tree
+//!   carries; an item no live record names is unregistered and gets its birth
+//!   ([identity.md] §2), and a live record that names no item of its own is
+//!   `WARP-E0508` and makes the answer `incomplete` rather than a guess. Because
+//!   the records are what tells two items apart, a rename is one item whose
+//!   record moved its `name` — one edit, not a deletion beside a birth — which is
+//!   what [identity.md] §8 says makes a merge checkable, and it is why a rename on
+//!   one side and an edit on the other are refused rather than composed.
 //! - **Composition is by item, and the base side's edits land first.** Two sides
 //!   that touch one item do not compose (0004), and the second side's edit is the
 //!   one refused (contract §3), so the refusal is the contract's own `E0502` for
@@ -42,10 +44,10 @@ pub use report::{Answer, Difference, ERRORS, Finding, INCOMPLETE, NOT_APPLICABLE
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::diagnostic::Diagnostic;
-use crate::identity::{self, Kind};
+use crate::identity;
 use crate::package::Package;
 use crate::printer;
+use crate::records;
 use crate::tree::Item;
 
 /// What a merge check is asked about: four trees, or three and no merge.
@@ -88,24 +90,37 @@ pub(crate) struct Module {
 pub(crate) struct Tree {
     pub(crate) name: String,
     pub(crate) modules: Vec<Module>,
-    /// Why a file did not become a tree, if one did not.
-    pub(crate) problems: Vec<Diagnostic>,
+    /// Why a tree did not read: a file that is not a tree, or a record that
+    /// disagrees with the tree, as the path and the code.
+    pub(crate) problems: Vec<(String, String)>,
 }
 
 impl Tree {
-    /// The tree at `path`, with every ID derived from the text.
+    /// The tree at `path`, with every ID read from its records.
     ///
-    /// A record under `ids/` is ignored on purpose: it is a cache, and the
-    /// answer has to be computable from the tree (see this module's header).
+    /// A record under `ids/` is the identity ([decision 0012]): an item no live
+    /// record names is unregistered and gets its birth, and a record that
+    /// disagrees with the tree is a problem the answer cannot get past.
+    ///
+    /// [decision 0012]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0012-a-record-is-the-identity.md
     fn read(path: &Path) -> io::Result<Self> {
         let package = Package::read(path)?;
-        let mut problems = Vec::new();
+        let mut problems: Vec<(String, String)> = package
+            .problems()
+            .iter()
+            .map(|problem| (problem.file(), records::DISAGREES.to_owned()))
+            .collect();
 
         let modules = package
             .modules()
             .iter()
             .map(|module| {
-                problems.extend(module.problems.iter().cloned());
+                problems.extend(
+                    module
+                        .problems
+                        .iter()
+                        .map(|problem| (problem.file.clone(), problem.code.to_owned())),
+                );
                 Module {
                     path: module.path.clone(),
                     items: module
@@ -114,7 +129,7 @@ impl Tree {
                         .map(|assigned| {
                             let item = &assigned.item;
                             Seeded {
-                                id: identity::id(Kind::of(item), &module.path, item.name(), 0),
+                                id: assigned.id.clone(),
                                 digest: assigned.digest.clone(),
                                 item: item.clone(),
                                 name: item.name().to_owned(),
@@ -210,8 +225,8 @@ pub fn check(request: &Request) -> Answer {
     };
 
     for tree in [&common, &ours, &theirs, &merged] {
-        for problem in &tree.problems {
-            incomplete.push((problem.file.clone(), problem.code.to_owned()));
+        for (path, code) in &tree.problems {
+            incomplete.push((path.clone(), code.clone()));
         }
     }
     if !incomplete.is_empty() {

@@ -26,7 +26,7 @@ impl State {
         let entry = self.modules[module].items.remove(at);
         let mut record = entry.record;
         record.retired = true;
-        self.retired.push((index, record));
+        self.retired.push((index, entry.id, record));
         self.modules[module].changed = true;
         Ok(None)
     }
@@ -45,13 +45,12 @@ impl State {
         let produced = self.modules_of();
 
         let mut rejections = Vec::new();
-        for (index, record) in &self.retired {
-            let id = record.id();
+        for (index, id, _) in &self.retired {
             let mut related = Vec::new();
             for (module, items) in &produced {
                 for (referring, item) in items {
                     for reference in names.of(module, item) {
-                        if reference.item == id {
+                        if &reference.item == id {
                             related.push(related_in(referring, item, &reference));
                         }
                     }
@@ -63,8 +62,8 @@ impl State {
                     edit: *index,
                     code: ITEM_STILL_REFERENCED,
                     template: "item-still-referenced",
-                    item: Some(id),
-                    current: original.current(&record.id()),
+                    item: Some(id.clone()),
+                    current: original.current(id),
                     related,
                 });
             }

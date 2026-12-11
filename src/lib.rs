@@ -21,6 +21,7 @@ pub mod package;
 pub mod parser;
 pub mod patch;
 pub mod printer;
+pub mod records;
 pub mod references;
 pub mod rpc;
 pub mod spec;
