@@ -1,0 +1,13 @@
+[package]
+name = "warpboot"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "The bootstrap compiler for Warp"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

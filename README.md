@@ -4,7 +4,7 @@ The bootstrap compiler for [Warp](https://github.com/warp-lang/warp), written in
 
 Warp is a statically typed, compiled language designed to be written mostly by AI agents working in parallel and reviewed by humans. `warpboot` is the smallest thing that can run Warp: it implements the [toolchain contract](https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md) for the subset of the language that [`warpc`](https://github.com/warp-lang/warpc) needs, so that `warpc` can be written in Warp and then build itself.
 
-**Status: not started.** There is no code yet — no parser, no checker, no evaluator.
+**Status: skeleton.** The crate builds, the contract's version handshake exists, and `SPEC.lock` pins the specification commit. There is no parser, checker, or evaluator yet; the milestones from skeleton to `warpc` building itself are in the [roadmap](https://github.com/warp-lang/warp/blob/main/docs/roadmap.md).
 
 ## Why this repository exists
 
@@ -29,6 +29,19 @@ Everything beyond that is out of scope until `warpc` needs it, and a feature `wa
 - While both implementations exist, both run the corpus and their contract objects are compared exactly. `warpboot` is the reference until `warpc` passes corpus parity, and `warpc` is the reference after — at which point this repository is frozen except for fixes that restore parity.
 
 All of that is defined, once, in [how the repositories work](https://github.com/warp-lang/warp/blob/main/docs/repositories.md).
+
+## Development
+
+```
+cargo fmt --all --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --all-targets
+cargo test --all-targets
+```
+
+Those four are what CI runs, and they are the same four every repository in the project runs.
+
+`SPEC.lock` holds the one line `warp-lang/warp` is pinned at. Moving it is its own issue and its own PR ([how the repositories work](https://github.com/warp-lang/warp/blob/main/docs/repositories.md) §3), and a pin that names a commit CI cannot fetch fails the build rather than passing quietly.
 
 ## Contributing
 
