@@ -61,9 +61,8 @@ pub fn item_text(out: &mut String, item: &Item) {
                 head.push_str(" ensures ");
                 head.push_str(&expr(condition, 0));
             }
-            out.push_str(&head);
-            out.push(' ');
-            out.push_str(&block(&function.body, 0));
+            let text = format!("{head} {}", block(&function.body, 0));
+            out.push_str(&remark_on_first_line(&text, &function.remark));
             out.push('\n');
         }
         Item::Primitive(function) => {
@@ -78,6 +77,10 @@ pub fn item_text(out: &mut String, item: &Item) {
             out.push_str(") -> ");
             out.push_str(&ty(&function.returns));
             out.push_str(&effect_clause(&function.effects));
+            if let Some(remark) = &function.remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
             out.push('\n');
         }
         Item::Type(item) => {
@@ -87,7 +90,12 @@ pub fn item_text(out: &mut String, item: &Item) {
             out.push_str("type ");
             out.push_str(&item.name);
             out.push_str(&type_params(&item.type_params));
-            out.push_str(" {\n");
+            out.push_str(" {");
+            if let Some(remark) = &item.remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
+            out.push('\n');
             for field in &item.fields {
                 out.push_str(&indent(1));
                 out.push_str(&field_text(field));
@@ -95,10 +103,18 @@ pub fn item_text(out: &mut String, item: &Item) {
             }
             for variant in &item.variants {
                 out.push_str(&indent(1));
-                out.push_str(&variant_text(variant));
+                out.push_str(&remark_on_first_line(
+                    &variant_text(variant),
+                    &variant.remark,
+                ));
                 out.push('\n');
             }
-            out.push_str("}\n");
+            out.push('}');
+            if let Some(remark) = &item.close_remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
+            out.push('\n');
         }
         Item::Error(item) => {
             if item.public {
@@ -107,8 +123,16 @@ pub fn item_text(out: &mut String, item: &Item) {
             out.push_str("error ");
             out.push_str(&item.name);
             if item.fields.is_empty() {
+                if let Some(remark) = &item.remark {
+                    out.push_str(" // ");
+                    out.push_str(remark);
+                }
                 out.push('\n');
             } else {
+                if let Some(remark) = &item.remark {
+                    out.push_str(" // ");
+                    out.push_str(remark);
+                }
                 out.push_str(" {\n");
                 for field in &item.fields {
                     out.push_str(&indent(1));
@@ -128,6 +152,10 @@ pub fn item_text(out: &mut String, item: &Item) {
             out.push_str(&ty(&item.ty));
             out.push_str(" = ");
             out.push_str(&expr(&item.value, 0));
+            if let Some(remark) = &item.remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
             out.push('\n');
         }
         Item::Instruction(item) => {
@@ -138,30 +166,52 @@ pub fn item_text(out: &mut String, item: &Item) {
                 out.push_str(&item.items.join(", "));
                 out.push(']');
             }
+            if let Some(remark) = &item.remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
             out.push_str(" {\n");
             out.push_str(&indent(1));
             out.push_str(&string_literal(&[StringPart::Text(item.text.clone())]));
             out.push('\n');
-            out.push_str("}\n");
+            out.push('}');
+            if let Some(remark) = &item.close_remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
+            out.push('\n');
         }
         Item::Skill(item) => {
             out.push_str("skill ");
             out.push_str(&item.name);
             out.push_str(" for [");
             out.push_str(&item.items.join(", "));
-            out.push_str("] {\n");
+            out.push(']');
+            if let Some(remark) = &item.remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
+            out.push_str(" {\n");
             out.push_str(&indent(1));
             out.push_str(&string_literal(&[StringPart::Text(item.text.clone())]));
             out.push('\n');
-            out.push_str("}\n");
+            out.push('}');
+            if let Some(remark) = &item.close_remark {
+                out.push_str(" // ");
+                out.push_str(remark);
+            }
+            out.push('\n');
         }
     }
 
     for example in item.examples() {
-        out.push_str("\nexample ");
-        out.push_str(&string_literal(&[StringPart::Text(example.name.clone())]));
-        out.push(' ');
-        out.push_str(&block(&example.body, 0));
+        let text = format!(
+            "example {} {}",
+            string_literal(&[StringPart::Text(example.name.clone())]),
+            block(&example.body, 0)
+        );
+        out.push('\n');
+        out.push_str(&remark_on_first_line(&text, &example.remark));
         out.push('\n');
     }
 }
@@ -204,7 +254,8 @@ fn effect_clause(effects: &[Effect]) -> String {
 }
 
 fn field_text(field: &Field) -> String {
-    format!("{}: {}", field.name, ty(&field.ty))
+    let text = format!("{}: {}", field.name, ty(&field.ty));
+    remark_on_last_line(&text, &field.remark)
 }
 
 fn variant_text(variant: &Variant) -> String {
@@ -225,6 +276,28 @@ fn indent(level: usize) -> String {
     "    ".repeat(level)
 }
 
+/// The remark at the end of a text's first line (§8 rule 6).
+fn remark_on_first_line(text: &str, remark: &Option<String>) -> String {
+    let Some(remark) = remark else {
+        return text.to_owned();
+    };
+    match text.find('\n') {
+        Some(at) => format!("{} // {}{}", &text[..at], remark, &text[at..]),
+        None => format!("{text} // {remark}"),
+    }
+}
+
+/// The remark at the end of a text's last line.
+fn remark_on_last_line(text: &str, remark: &Option<String>) -> String {
+    let Some(remark) = remark else {
+        return text.to_owned();
+    };
+    match text.rfind('\n') {
+        Some(at) => format!("{} // {}{}", &text[..at], remark, &text[at..]),
+        None => format!("{text} // {remark}"),
+    }
+}
+
 /// A block, with its opening brace first and its closing brace at `level`.
 fn block(block: &Block, level: usize) -> String {
     let mut out = String::new();
@@ -236,11 +309,16 @@ fn block(block: &Block, level: usize) -> String {
     }
     if let Some(value) = &block.value {
         out.push_str(&indent(level + 1));
-        out.push_str(&expr(value, level + 1));
+        let text = expr(value, level + 1);
+        out.push_str(&remark_on_last_line(&text, &block.value_remark));
         out.push('\n');
     }
     out.push_str(&indent(level));
     out.push('}');
+    out.push_str(&match &block.remark {
+        Some(remark) => format!(" // {remark}"),
+        None => String::new(),
+    });
     out
 }
 
@@ -258,18 +336,26 @@ fn statement_text(statement: &Statement, level: usize) -> String {
             }
             text.push_str(" = ");
             text.push_str(&expr(&binding.value, level));
-            text
+            remark_on_last_line(&text, &binding.remark)
         }
-        Statement::Assign { target, value } => {
-            format!("{} = {}", expr(target, level), expr(value, level))
-        }
-        Statement::Expr(value) => expr(value, level),
-        Statement::Return(value) => match value {
-            Some(value) => format!("return {}", expr(value, level)),
-            None => "return".to_owned(),
-        },
-        Statement::Break => "break".to_owned(),
-        Statement::Continue => "continue".to_owned(),
+        Statement::Assign {
+            target,
+            value,
+            remark,
+        } => remark_on_last_line(
+            &format!("{} = {}", expr(target, level), expr(value, level)),
+            remark,
+        ),
+        Statement::Expr { value, remark } => remark_on_last_line(&expr(value, level), remark),
+        Statement::Return { value, remark } => remark_on_last_line(
+            &match value {
+                Some(value) => format!("return {}", expr(value, level)),
+                None => "return".to_owned(),
+            },
+            remark,
+        ),
+        Statement::Break { remark } => remark_on_last_line("break", remark),
+        Statement::Continue { remark } => remark_on_last_line("continue", remark),
     }
 }
 
@@ -482,7 +568,7 @@ fn arguments(args: &[Expr], level: usize) -> String {
 }
 
 fn arm_text(arm: &Arm, level: usize) -> String {
-    format!(
+    let text = format!(
         "{}{} => {}",
         indent(level),
         pattern_text(&arm.pattern),
@@ -490,7 +576,8 @@ fn arm_text(arm: &Arm, level: usize) -> String {
             Expr::Block(block) => block_text(block, level),
             other => expr(other, level),
         }
-    )
+    );
+    remark_on_last_line(&text, &arm.remark)
 }
 
 fn precedence(value: &Expr) -> u8 {
@@ -841,10 +928,12 @@ fn f(x: Int) -> Int {
                 body: Block {
                     statements: Vec::new(),
                     value: Some(Box::new(Expr::Name("x".to_owned()))),
+                    value_remark: None,
+                    remark: None,
                 },
                 examples: Vec::new(),
                 doc: vec!["A tree from a patch.".to_owned()],
-                remarks: Vec::new(),
+                remark: None,
             })],
         };
 
@@ -871,6 +960,28 @@ fn f(x: Int) -> Int {
 
         assert!(text.contains("        (0, x) => x\n"), "{text}");
         assert!(text.contains("        (1, _) => 2\n"), "{text}");
+    }
+
+    #[test]
+    fn a_remark_prints_at_the_end_of_the_line_it_belongs_to() {
+        let text = printed(
+            "module a\n\nfn f() -> Int {\n    let x = 1 // the binding\n    x // the value\n}\n",
+        );
+
+        assert!(text.contains("    let x = 1 // the binding\n"), "{text}");
+        assert!(text.contains("    x // the value\n"), "{text}");
+    }
+
+    #[test]
+    fn two_programs_that_differ_only_in_where_a_remark_sits_print_differently() {
+        let first = printed(
+            "module a\n\nfn f() -> Int {\n    let x = 1 // note\n    let y = 2\n    x\n}\n",
+        );
+        let second = printed(
+            "module a\n\nfn f() -> Int {\n    let x = 1\n    let y = 2 // note\n    x\n}\n",
+        );
+
+        assert_ne!(first, second);
     }
 
     #[test]
