@@ -747,14 +747,11 @@ impl<'a> Parser<'a> {
     /// A left-associative level; comparison is non-associative and uses `binary_once`.
     fn binary(&mut self, next: fn(&mut Self) -> Expr, operators: &[(&str, BinaryOp)]) -> Expr {
         let mut left = next(self);
-        loop {
-            let Some(op) = operators
-                .iter()
-                .find(|(text, _)| self.at_punct(text))
-                .map(|(_, op)| *op)
-            else {
-                break;
-            };
+        while let Some(op) = operators
+            .iter()
+            .find(|(text, _)| self.at_punct(text))
+            .map(|(_, op)| *op)
+        {
             self.bump();
             let right = next(self);
             left = Expr::Binary {
@@ -1478,15 +1475,12 @@ impl<'a> Parser<'a> {
         let mut lines = Vec::new();
         let mut probe = self.at;
 
-        loop {
-            let Some(Token {
-                kind: Kind::Comment,
-                text,
-                ..
-            }) = self.tokens.get(probe).copied()
-            else {
-                break;
-            };
+        while let Some(Token {
+            kind: Kind::Comment,
+            text,
+            ..
+        }) = self.tokens.get(probe).copied()
+        {
             if !self.starts_line(probe) {
                 break;
             }
