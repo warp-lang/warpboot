@@ -11,7 +11,7 @@
 pub const LANGUAGE: &str = "0.1.0";
 
 /// The contract version spoken, from the contract's header.
-pub const CONTRACT: &str = "1.0.0";
+pub const CONTRACT: &str = "2.0.0";
 
 /// Why a string is not a version this compiler can speak.
 #[derive(Debug, PartialEq, Eq)]
@@ -75,17 +75,28 @@ mod tests {
 
     #[test]
     fn accepts_the_major_it_speaks() {
-        assert_eq!(accept_contract("1.0.0"), Ok(()));
-        assert_eq!(accept_contract("1.9.4"), Ok(()));
+        assert_eq!(accept_contract(CONTRACT), Ok(()));
+
+        let major = major(CONTRACT).expect("CONTRACT is a version");
+        assert_eq!(
+            accept_contract(&format!("{major}.9.4")),
+            Ok(()),
+            "a minor only adds, so any minor in this major is answerable"
+        );
     }
 
     #[test]
     fn refuses_another_major() {
+        let next = format!(
+            "{}.0.0",
+            major(CONTRACT).expect("CONTRACT is a version") + 1
+        );
+
         assert_eq!(
-            accept_contract("2.0.0"),
+            accept_contract(&next),
             Err(VersionError::Unsupported {
-                asked: "2.0.0".to_owned(),
-                spoke: "1.0.0".to_owned(),
+                asked: next.clone(),
+                spoke: CONTRACT.to_owned(),
             })
         );
     }
