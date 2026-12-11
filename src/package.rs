@@ -39,6 +39,8 @@ pub struct Module {
     pub path: String,
     /// The file, relative to the package root, with `/`.
     pub file: String,
+    /// Its tree, when the file became one.
+    pub tree: Option<crate::tree::File>,
     /// Its items, in source order, each with its ID and digest.
     pub items: Vec<Assigned>,
     /// Why the file did not become a tree, if it did not.
@@ -77,12 +79,12 @@ impl Package {
 
             let bytes = fs::read(&file)?;
             let (tree, problems) = read_tree(&shown, &bytes);
-            let items = match tree {
+            let items = match &tree {
                 Some(tree) => {
                     let assigned = registry.assign(&module_path, &tree.items);
                     assigned
                         .into_iter()
-                        .zip(tree.items)
+                        .zip(tree.items.iter().cloned())
                         .map(|(assigned, item)| Assigned {
                             id: assigned.id,
                             digest: identity::item_digest(&item),
@@ -97,6 +99,7 @@ impl Package {
             modules.push(Module {
                 path: module_path,
                 file: shown,
+                tree,
                 items,
                 problems,
             });

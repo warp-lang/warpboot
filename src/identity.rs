@@ -277,7 +277,25 @@ impl Registry {
     /// Reading never writes ([identity.md] §4): an item with no record gets the
     /// ID it would be registered with, and says that it is unregistered.
     pub fn assign(&self, module: &str, items: &[Item]) -> Vec<Assignment> {
-        let mut assigned = Vec::new();
+        self.records(module, items)
+            .into_iter()
+            .map(|record| {
+                let id = record.id();
+                let registered = self.records.iter().any(|(known, _)| *known == id);
+                Assignment { id, registered }
+            })
+            .collect()
+    }
+
+    /// The record each item of a module should have ([identity.md] §3).
+    ///
+    /// A record that already names the item is returned with its `name` and
+    /// `module` brought up to date, which is what a rename and a move are; an
+    /// item with no record gets the one it is born with. Registering the result
+    /// is idempotent: two machines registering the same tree write identical
+    /// bytes.
+    pub fn records(&self, module: &str, items: &[Item]) -> Vec<Record> {
+        let mut records = Vec::new();
         let mut claimed: Vec<(Kind, String, String, u32)> = Vec::new();
 
         for item in items {
@@ -293,22 +311,32 @@ impl Registry {
                         && record.name == name
                         && !record.retired
                 })
-                .map(|(id, _)| id.clone());
+                .map(|(_, record)| record.clone());
 
-            let id = match existing {
-                Some(id) => id,
+            let record = match existing {
+                Some(mut record) => {
+                    record.name = name.to_owned();
+                    record.module = module.to_owned();
+                    record
+                }
                 None => {
                     let ordinal = self.free_ordinal(kind, module, name, &claimed);
                     claimed.push((kind, module.to_owned(), name.to_owned(), ordinal));
-                    id(kind, module, name, ordinal)
+                    Record {
+                        kind,
+                        module: module.to_owned(),
+                        birth: name.to_owned(),
+                        ordinal,
+                        name: name.to_owned(),
+                        retired: false,
+                    }
                 }
             };
 
-            let registered = self.records.iter().any(|(known, _)| *known == id);
-            assigned.push(Assignment { id, registered });
+            records.push(record);
         }
 
-        assigned
+        records
     }
 
     /// The smallest ordinal no record and no earlier birth claims.

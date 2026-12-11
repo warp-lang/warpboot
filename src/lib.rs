@@ -18,6 +18,7 @@ pub mod identity;
 pub mod lexer;
 pub mod package;
 pub mod parser;
+pub mod patch;
 pub mod printer;
 pub mod rpc;
 pub mod spec;
