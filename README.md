@@ -35,7 +35,16 @@ $ target/debug/warpboot check target/spec/examples/hello/hello.warp
 ok: 1 files checked, 0 diagnostics, 0 unreadable
 ```
 
-`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `serve` speaks the contract's handshake over stdin and stdout. `cargo build --all-targets` and `cargo test --all-targets` build and test the crate.
+`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `serve` speaks the contract's handshake over stdin and stdout.
+
+The four gates every change passes are the four commands CI runs:
+
+```
+cargo fmt --all --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --all-targets
+cargo test --all-targets
+```
 
 ## License
 
