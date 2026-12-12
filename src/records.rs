@@ -47,12 +47,14 @@ const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz234567";
 pub struct Record {
     /// The item's kind.
     pub kind: Kind,
+    /// The module the item was born in.
+    pub birth_module: String,
+    /// The name the item was born with.
+    pub birth_name: String,
+    /// Which item of that kind, birth module, and birth name this is.
+    pub ordinal: u32,
     /// The module the item is in now.
     pub module: String,
-    /// The name the item was born with.
-    pub birth: String,
-    /// Which item of that kind and birth name this is.
-    pub ordinal: u32,
     /// The name the item has now.
     pub name: String,
     /// Whether the item has been deleted.
@@ -63,11 +65,12 @@ impl Record {
     /// The record as its canonical line ([identity.md] §3).
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"kind\":\"{}\",\"module\":{},\"birth\":{},\"ordinal\":{},\"name\":{},\"retired\":{}}}",
+            "{{\"kind\":\"{}\",\"birth_module\":{},\"birth_name\":{},\"ordinal\":{},\"module\":{},\"name\":{},\"retired\":{}}}",
             self.kind.name(),
-            quoted(&self.module),
-            quoted(&self.birth),
+            quoted(&self.birth_module),
+            quoted(&self.birth_name),
             self.ordinal,
+            quoted(&self.module),
             quoted(&self.name),
             self.retired
         )
@@ -89,17 +92,21 @@ impl Record {
                     .and_then(Kind::named)
                     .ok_or_else(|| "a record's `kind` is not one".to_owned())
             })?,
-            module: field("module")?
+            birth_module: field("birth_module")?
                 .as_str()
-                .ok_or("a record's `module` is not a string")?
+                .ok_or("a record's `birth_module` is not a string")?
                 .to_owned(),
-            birth: field("birth")?
+            birth_name: field("birth_name")?
                 .as_str()
-                .ok_or("a record's `birth` is not a string")?
+                .ok_or("a record's `birth_name` is not a string")?
                 .to_owned(),
             ordinal: field("ordinal")?
                 .as_u64()
                 .ok_or("a record's `ordinal` is not a number")? as u32,
+            module: field("module")?
+                .as_str()
+                .ok_or("a record's `module` is not a string")?
+                .to_owned(),
             name: field("name")?
                 .as_str()
                 .ok_or("a record's `name` is not a string")?
@@ -224,9 +231,10 @@ impl Registry {
                     claimed.push((kind, module.to_owned(), name.to_owned(), ordinal));
                     let record = Record {
                         kind,
-                        module: module.to_owned(),
-                        birth: name.to_owned(),
+                        birth_module: module.to_owned(),
+                        birth_name: name.to_owned(),
                         ordinal,
+                        module: module.to_owned(),
                         name: name.to_owned(),
                         retired: false,
                     };
@@ -298,22 +306,22 @@ impl Registry {
     fn free_ordinal(
         &self,
         kind: Kind,
-        module: &str,
-        name: &str,
+        birth_module: &str,
+        birth_name: &str,
         claimed: &[(Kind, String, String, u32)],
     ) -> u32 {
         let mut ordinal = 0;
         loop {
             let taken = self.records.iter().any(|(_, record)| {
                 record.kind == kind
-                    && record.module == module
-                    && record.birth == name
+                    && record.birth_module == birth_module
+                    && record.birth_name == birth_name
                     && record.ordinal == ordinal
             }) || claimed.iter().any(
                 |(claimed_kind, claimed_module, claimed_name, claimed_ordinal)| {
                     *claimed_kind == kind
-                        && claimed_module == module
-                        && claimed_name == name
+                        && claimed_module == birth_module
+                        && claimed_name == birth_name
                         && *claimed_ordinal == ordinal
                 },
             );
@@ -356,9 +364,10 @@ mod tests {
     fn record(kind: Kind, module: &str, birth: &str, ordinal: u32, name: &str) -> Record {
         Record {
             kind,
-            module: module.to_owned(),
-            birth: birth.to_owned(),
+            birth_module: module.to_owned(),
+            birth_name: birth.to_owned(),
             ordinal,
+            module: module.to_owned(),
             name: name.to_owned(),
             retired: false,
         }
@@ -421,7 +430,7 @@ mod tests {
         let assigned = registry.assign("a", &tree.items);
         assert_eq!(assigned[0].id, identity::id(Kind::Function, "a", "f", 0));
         assert!(!assigned[0].registered);
-        assert_eq!(assigned[0].record.birth, "f");
+        assert_eq!(assigned[0].record.birth_name, "f");
     }
 
     #[test]

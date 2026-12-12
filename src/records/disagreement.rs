@@ -90,9 +90,10 @@ mod tests {
     fn record(module: &str, birth: &str, ordinal: u32, name: &str) -> Record {
         Record {
             kind: Kind::Function,
-            module: module.to_owned(),
-            birth: birth.to_owned(),
+            birth_module: module.to_owned(),
+            birth_name: birth.to_owned(),
             ordinal,
+            module: module.to_owned(),
             name: name.to_owned(),
             retired: false,
         }

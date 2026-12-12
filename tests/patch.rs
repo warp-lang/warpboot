@@ -370,7 +370,12 @@ fn a_rename_keeps_the_id_and_moves_the_digest_the_revision_and_the_record() {
         .find(|(name, _)| *name == file)
         .expect("the renamed item has a record");
     assert!(record.1.contains("\"name\":\"compute\""), "{}", record.1);
-    assert!(record.1.contains("\"birth\":\"callee\""), "{}", record.1);
+    assert!(
+        record.1.contains("\"birth_name\":\"callee\""),
+        "{}",
+        record.1
+    );
+    assert!(record.1.contains("\"birth_module\":\"a\""), "{}", record.1);
 }
 
 #[test]

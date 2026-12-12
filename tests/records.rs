@@ -125,9 +125,10 @@ fn item<'a>(package: &'a Package, name: &str) -> &'a warpboot::package::Assigned
 fn record(module: &str, birth: &str, ordinal: u32, name: &str) -> Record {
     Record {
         kind: Kind::Function,
-        module: module.to_owned(),
-        birth: birth.to_owned(),
+        birth_module: module.to_owned(),
+        birth_name: birth.to_owned(),
         ordinal,
+        module: module.to_owned(),
         name: name.to_owned(),
         retired: false,
     }
@@ -383,4 +384,91 @@ fn a_rename_and_an_edit_of_two_items_compose_and_keep_every_id() {
         "the renamed item still has the record's ID"
     );
     assert_eq!(merged.id("two"), two);
+}
+
+/// The seven keys, in §3's order, with the example the spec gives.
+#[test]
+fn a_record_is_the_seven_keys_in_the_order_the_spec_names() {
+    let record = Record {
+        kind: Kind::Function,
+        birth_module: "header".to_owned(),
+        birth_name: "parse_header".to_owned(),
+        ordinal: 0,
+        module: "http".to_owned(),
+        name: "read_header".to_owned(),
+        retired: false,
+    };
+    assert_eq!(
+        record.to_json(),
+        "{\"kind\":\"function\",\"birth_module\":\"header\",\"birth_name\":\"parse_header\",\"ordinal\":0,\"module\":\"http\",\"name\":\"read_header\",\"retired\":false}"
+    );
+    assert_eq!(Record::from_json(&record.to_json()), Ok(record));
+}
+
+/// A record from before the split is refused, not read as a birth where it stands.
+#[test]
+fn a_record_without_a_birth_fact_is_refused() {
+    let no_module = "{\"kind\":\"function\",\"module\":\"a\",\"birth_name\":\"one\",\"ordinal\":0,\"name\":\"one\",\"retired\":false}";
+    assert_eq!(
+        Record::from_json(no_module),
+        Err("a record has no `birth_module`".to_owned())
+    );
+
+    let old = "{\"kind\":\"function\",\"birth_module\":\"a\",\"module\":\"a\",\"birth\":\"one\",\"ordinal\":0,\"name\":\"one\",\"retired\":false}";
+    assert_eq!(
+        Record::from_json(old),
+        Err("a record has no `birth_name`".to_owned())
+    );
+}
+
+/// The refusal reaches a user as the file that could not be read.
+#[test]
+fn a_record_missing_a_birth_fact_stops_the_package_from_reading() {
+    let tree = Tree::with("old-record", &[("a.warp", ONE)], &[]);
+    let one = item(&tree.package(), "one").id.clone();
+    tree.write(
+        &format!("ids/{}.id", &one[3..]),
+        "{\"kind\":\"function\",\"module\":\"a\",\"birth\":\"one\",\"ordinal\":0,\"name\":\"one\",\"retired\":false}\n",
+    );
+
+    let error = Package::read(&tree.root).expect_err("a record without a birth fact is refused");
+    let shown = error.to_string().replace('\\', "/");
+    assert!(shown.contains("a record has no `birth_module`"), "{shown}");
+    assert!(shown.contains(&format!("ids/{}.id", &one[3..])), "{shown}");
+}
+
+/// A moved item keeps claiming its birth ordinal, so code re-created in its birth
+/// module gets the next ordinal and a different ID (warp#155).
+#[test]
+fn a_moved_item_keeps_its_ordinal_for_the_code_recreated_in_its_birth_module() {
+    let tree = Tree::with("moved-ordinal", &[("a.warp", ONE)], &[]);
+    let born = tree.package();
+    let one = item(&born, "one").id.clone();
+    let mut moved = item(&born, "one").record.clone();
+    assert_eq!(moved.birth_module, "a");
+    assert_eq!(moved.birth_name, "one");
+
+    tree.write("a.warp", "module a\n");
+    tree.write("b.warp", "module b\n\nfn one() -> Int {\n    1\n}\n");
+    moved.module = "b".to_owned();
+    Registry::write(&tree.root, &one, &moved).expect("the record is writable");
+
+    tree.write("a.warp", ONE);
+    let after = tree.package();
+    assert!(after.problems().is_empty(), "{:?}", after.problems());
+
+    let still_moved = &after.module("b").expect("the module b reads").items[0];
+    assert_eq!(still_moved.id, one, "a move keeps the ID");
+    assert_eq!(
+        still_moved.record.birth_module, "a",
+        "the record says where the item was born"
+    );
+
+    let replenished = &after.module("a").expect("the module a reads").items[0];
+    assert_eq!(
+        replenished.id,
+        identity::id(Kind::Function, "a", "one", 1),
+        "the ordinal the moved item was born with is not free"
+    );
+    assert_ne!(replenished.id, one, "an ID is never reused");
 }

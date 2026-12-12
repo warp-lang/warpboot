@@ -472,9 +472,10 @@ mod tests {
 
         let record = Record {
             kind: Kind::Function,
-            module: "a".to_owned(),
-            birth: "parse_header".to_owned(),
+            birth_module: "a".to_owned(),
+            birth_name: "parse_header".to_owned(),
             ordinal: 0,
+            module: "a".to_owned(),
             name: "parse_header".to_owned(),
             retired: false,
         };
