@@ -17,8 +17,12 @@ pub struct Corpus {
 }
 
 pub(super) fn parse_corpus(args: &[String]) -> Result<Command, String> {
-    let (contract, dir) =
-        parse_one_path(args, "corpus", "a directory of cases, e.g. `corpus tests`")?;
+    let (contract, dir, _) = parse_one_path(
+        args,
+        "corpus",
+        "a directory of cases, e.g. `corpus tests`",
+        false,
+    )?;
 
     Ok(Command::Corpus(Corpus { contract, dir }))
 }

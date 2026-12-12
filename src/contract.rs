@@ -11,7 +11,7 @@
 pub const LANGUAGE: &str = "0.1.0";
 
 /// The contract version spoken, from the contract's header.
-pub const CONTRACT: &str = "3.1.0";
+pub const CONTRACT: &str = "4.0.0";
 
 /// Why a string is not a version this compiler can speak.
 #[derive(Debug, PartialEq, Eq)]

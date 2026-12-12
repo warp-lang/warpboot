@@ -1,0 +1,24 @@
+{
+  "codes": [
+    { "code": "WARP-E0101", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0102", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0103", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0132", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0201", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0202", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0203", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0204", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0205", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0206", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0207", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0208", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0209", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0301", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0302", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0303", "reason": "the module-path check raises it (warpboot#113); its case is specified by warp#211 and has not landed" },
+    { "code": "WARP-E0304", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0401", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0402", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0412", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" }
+  ]
+}

@@ -497,18 +497,92 @@ fn a_code_of_the_four_classes_with_no_case_exits_1_and_is_named() {
     spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
     spec.write(
         "tests/0132-effect-not-declared/expected.json",
-        "{\"contract\":\"3.1.0\",\"diagnostics\":[]}",
+        "{\"contract\":\"3.2.0\",\"diagnostics\":[]}",
     );
+    spec.write("baseline.json", "{\"codes\":[]}");
 
-    let output = warpboot(&["coverage", &spec.root()]);
+    let output = warpboot(&[
+        "coverage",
+        "--baseline",
+        &spec.path("baseline.json"),
+        &spec.root(),
+    ]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(
-        text.contains("WARP-E0132 effect-not-declared: no case under tests/"),
+        text.contains(
+            "WARP-E0132 effect-not-declared: no case under tests/ and not in the baseline"
+        ),
         "{text}"
     );
     assert!(text.contains("0 of 1 codes in classes 1-4"), "{text}");
+}
+
+#[test]
+fn a_code_the_baseline_names_exits_0() {
+    let spec = Tree::new("coverage-baselined");
+    spec.write(
+        "docs/diagnostics.json",
+        &catalog(&[("WARP-E0132", "effect-not-declared")]),
+    );
+    spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
+    spec.write(
+        "tests/0132-effect-not-declared/expected.json",
+        "{\"contract\":\"3.2.0\",\"diagnostics\":[]}",
+    );
+    spec.write(
+        "baseline.json",
+        "{\"codes\":[{\"code\":\"WARP-E0132\",\"reason\":\"not implemented yet\"}]}",
+    );
+
+    let output = warpboot(&[
+        "coverage",
+        "--baseline",
+        &spec.path("baseline.json"),
+        &spec.root(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("every code with no case is in the baseline"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_baseline_entry_that_now_has_a_case_exits_1() {
+    let spec = Tree::new("coverage-stale");
+    spec.write(
+        "docs/diagnostics.json",
+        &catalog(&[("WARP-E0132", "effect-not-declared")]),
+    );
+    spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
+    spec.write(
+        "tests/0132-effect-not-declared/expected.json",
+        "{\"contract\":\"3.2.0\",\"diagnostics\":[{\"code\":\"WARP-E0132\"}]}",
+    );
+    spec.write(
+        "baseline.json",
+        "{\"codes\":[{\"code\":\"WARP-E0132\",\"reason\":\"not implemented yet\"}]}",
+    );
+
+    let output = warpboot(&[
+        "coverage",
+        "--baseline",
+        &spec.path("baseline.json"),
+        &spec.root(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains(
+            "WARP-E0132 effect-not-declared: in the baseline but now has a case; remove its entry"
+        ),
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -521,16 +595,34 @@ fn a_code_of_the_four_classes_with_a_case_exits_0() {
     spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
     spec.write(
         "tests/0132-effect-not-declared/expected.json",
-        "{\"contract\":\"3.1.0\",\"diagnostics\":[{\"code\":\"WARP-E0132\"}]}",
+        "{\"contract\":\"3.2.0\",\"diagnostics\":[{\"code\":\"WARP-E0132\"}]}",
     );
+    spec.write("baseline.json", "{\"codes\":[]}");
 
-    let output = warpboot(&["coverage", &spec.root()]);
+    let output = warpboot(&[
+        "coverage",
+        "--baseline",
+        &spec.path("baseline.json"),
+        &spec.root(),
+    ]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         stdout(&output).contains("1 of 1 codes in classes 1-4 have a case"),
         "{}",
         stdout(&output)
+    );
+}
+
+#[test]
+fn a_baseline_flag_needs_a_file() {
+    let output = warpboot(&["coverage", "--baseline"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("`--baseline` needs a file"),
+        "{}",
+        stderr(&output)
     );
 }
 
