@@ -295,6 +295,7 @@ mod tests {
     #[test]
     fn a_case_is_read_as_a_package_so_its_records_are_read_too() {
         let tree = Tree::new("records");
+        tree.write("pkg/warp.toml", b"name = \"pkg\"\n");
         tree.write("pkg/a.warp", b"module a\n\nfn one() -> Int {\n    1\n}\n");
 
         let gone = crate::identity::id(crate::identity::Kind::Function, "a", "gone", 0);
@@ -396,6 +397,7 @@ mod tests {
     #[test]
     fn a_case_file_whose_declaration_disagrees_with_its_path_is_reported() {
         let tree = Tree::new("mismatch");
+        tree.write("bad/warp.toml", b"name = \"bad\"\n");
         tree.write("bad/check/scan.warp", b"module lexer::scan\n");
 
         let run = tree.run();
@@ -429,6 +431,11 @@ mod tests {
     #[test]
     fn a_file_is_named_by_its_path_inside_the_case() {
         let tree = Tree::new("nested");
+        tree.write(
+            "deep/warp.toml",
+            b"name = \"deep\"
+",
+        );
         tree.write("deep/inner/a.warp", A_CASE.as_bytes());
         tree.write("deep/outer.warp", b"module outer\n");
 
