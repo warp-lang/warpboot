@@ -269,6 +269,7 @@ mod tests {
         file.items.into_iter().next().expect("the source item")
     }
 
+    /// An expected file, parsed: what `corpus` compares a case against.
     fn object(text: &str) -> Value {
         serde_json::from_str(text).expect("an object")
     }
@@ -341,39 +342,63 @@ mod tests {
         );
     }
 
-    /// The object of a diagnostic that carries every field §6 defines, written
-    /// as a corpus case's `expected.json` writes one.
-    const EXPECTED: &str = r#"{
-  "code": "WARP-E0132",
+    /// The one item of `source`, as the parser builds it.
+    const FUNCTION: &str = "module a\n\nfn main() -> Unit {\n    let x = 1\n}\n";
+
+    /// The object of `tests/0002-unexpected-semicolon`, as its `expected.json`
+    /// writes it.
+    const EXPECTED_IN_A_FILE: &str = r#"{
+  "code": "WARP-E0002",
   "severity": "error",
-  "item": "w1:7k3q9r2mx8tb0c4vdh5n6s1pa",
-  "span": { "item": "w1:7k3q9r2mx8tb0c4vdh5n6s1pa", "from": 118, "to": 131 },
-  "types": { "expected": "Unit", "found": "Int" },
-  "message": { "template": "effect-not-declared", "params": { "effect": "io", "callee": "w1:9f2m1xqke7v0cdtp8rz5n3bau" } },
-  "fix": [ { "title": "Declare the `io` effect", "edits": [ { "item": "w1:7k3q9r2mx8tb0c4vdh5n6s1pa", "replace": "examples", "with": [] } ] } ],
-  "docs": "https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0132.md",
-  "related": [ { "item": "w1:9f2m1xqke7v0cdtp8rz5n3bau", "from": 0, "to": 12 } ]
+  "span": { "file": "unexpected_semicolon.warp", "from": 62, "to": 63 },
+  "message": { "template": "unexpected-semicolon", "params": {} },
+  "docs": "https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0002.md",
+  "related": []
 }"#;
 
     #[test]
+    fn a_file_diagnostic_round_trips_through_an_expected_file() {
+        let diagnostic = Diagnostic::in_file(
+            "WARP-E0002",
+            "unexpected-semicolon",
+            "unexpected_semicolon.warp",
+            62,
+            63,
+        );
+
+        assert_eq!(diagnostic.to_json(), object(EXPECTED_IN_A_FILE));
+    }
+
+    #[test]
     fn an_item_diagnostic_round_trips_through_an_expected_file() {
-        let item = parsed("module a\n\nfn main() -> Unit {\n    let x = 1\n}\n");
-        let fix = Fix::new("Declare the `io` effect")
-            .replace(ID, &item, Part::Examples, json!([]))
-            .expect("the item takes examples");
+        let item = parsed(FUNCTION);
+        let canonical = crate::canonical::item(&item);
+        let body =
+            serde_json::from_str::<Value>(&canonical).expect("an item object")["body"].clone();
+        let fix = Fix::new("Cast the literal")
+            .replace(ID, &item, Part::Body, body.clone())
+            .expect("the item's own body decodes");
 
-        let diagnostic = Diagnostic::item_with_params(
-            "WARP-E0132",
-            "effect-not-declared",
-            ID,
-            118,
-            131,
-            vec![("effect", "io".to_owned()), ("callee", CALLEE.to_owned())],
-        )
-        .types("Unit", "Int")
-        .with_fix(fix)
-        .with_related(Span::item(CALLEE, 0, 12));
+        let diagnostic = Diagnostic::in_item("WARP-E0101", "type-mismatch", ID, 118, 131)
+            .types("U32", "Int")
+            .with_fix(fix)
+            .with_related(Span::item(CALLEE, 0, 12));
 
-        assert_eq!(diagnostic.to_json(), object(EXPECTED));
+        let expected = json!({
+            "code": "WARP-E0101",
+            "severity": "error",
+            "item": ID,
+            "span": { "item": ID, "from": 118, "to": 131 },
+            "types": { "expected": "U32", "found": "Int" },
+            "message": { "template": "type-mismatch", "params": {} },
+            "fix": [ {
+                "title": "Cast the literal",
+                "edits": [ { "item": ID, "replace": "body", "with": body } ],
+            } ],
+            "docs": "https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0101.md",
+            "related": [ { "item": CALLEE, "from": 0, "to": 12 } ],
+        });
+
+        assert_eq!(diagnostic.to_json(), expected);
     }
 }
