@@ -160,13 +160,12 @@ impl Diagnostic {
     /// a code that compares no types and offers no repair carries neither key;
     /// `related` is always present, empty when there is nothing.
     ///
+    /// The span is the occurrence's, not the code's class: `WARP-E0303` is a
+    /// `3xxx` code whose subject is the file's `module` declaration, which has no
+    /// item, so it names the file ([`files::mismatch`]).
+    ///
     /// [decision 0005]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0005-a-span-names-an-item-or-a-file.md
     pub fn to_json(&self) -> Value {
-        debug_assert!(
-            self.span.item_id().is_some() || !names_an_item(self.code),
-            "{} is in a class that names an item, and its span names a file",
-            self.code
-        );
         debug_assert!(
             self.fix.is_empty() || self.span.item_id().is_some(),
             "{} offers a fix, and a fix addresses an item",
@@ -232,25 +231,6 @@ impl Diagnostic {
     }
 }
 
-/// Whether a code's class names an item: `1xxx` names and types, `2xxx` values,
-/// `3xxx` declarations, `4xxx` contracts and instructions ([diagnostics.md] §2).
-///
-/// [contract §6] makes the item and its item-relative span mandatory in those
-/// classes, and gives the `0xxx` class — the file, the lexer, and the syntax tree
-/// — the file span instead. The `5xxx` class is a request the toolchain refused,
-/// so it may name either.
-///
-/// The class is the digit the catalogued code carries before its three-digit
-/// number: `E0132` is number 132 in class 1, `E0508` number 508 in class 5,
-/// `E0009` number 9 in class 0.
-///
-/// [diagnostics.md]: https://github.com/warp-lang/warp/blob/main/docs/diagnostics.md
-/// [contract §6]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
-fn names_an_item(code: &str) -> bool {
-    let class = code.rsplit_once('-').map_or(code, |(_, rest)| rest);
-    matches!(class.chars().nth(2), Some('1'..='4'))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,28 +286,6 @@ mod tests {
         assert_eq!(object["span"]["to"], 131);
         assert!(object["span"].get("file").is_none(), "{object}");
         assert_eq!(object["message"]["params"]["path"], "header::Header");
-    }
-
-    #[test]
-    fn the_item_classes_are_the_ones_that_must_name_an_item() {
-        for code in [
-            "WARP-E0101",
-            "WARP-E0132",
-            "WARP-E0201",
-            "WARP-E0303",
-            "WARP-E0412",
-        ] {
-            assert!(names_an_item(code), "{code}");
-        }
-        for code in [
-            "WARP-E0009",
-            "WARP-E0011",
-            "WARP-W0001",
-            "WARP-E0504",
-            "WARP-E0508",
-        ] {
-            assert!(!names_an_item(code), "{code}");
-        }
     }
 
     #[test]

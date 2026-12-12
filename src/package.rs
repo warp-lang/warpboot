@@ -46,7 +46,8 @@ pub struct Module {
     pub file: String,
     /// Its items, in source order, each with its ID and digest.
     pub items: Vec<Assigned>,
-    /// Why the file did not become a tree, if it did not.
+    /// What is wrong with the file: why it did not become a tree, or a problem
+    /// about the file itself rather than one of its items.
     pub problems: Vec<Diagnostic>,
 }
 
@@ -89,12 +90,12 @@ impl Package {
             let shown = files::display_path(&root, &file);
             let module_path = match &single {
                 Some(stem) => stem.clone(),
-                None => module_path_of(&shown),
+                None => files::module_path(&shown),
             };
 
             let bytes = fs::read(&file)
                 .map_err(|error| io::Error::new(error.kind(), format!("{shown}: {error}")))?;
-            let (tree, problems) = read_tree(&shown, &bytes);
+            let (tree, problems) = read_tree(&shown, &module_path, &bytes);
             let items = match tree {
                 Some(tree) => {
                     let assigned = registry.assign(&module_path, &tree.items);
@@ -273,12 +274,6 @@ fn manifest_name(root: &Path) -> io::Result<Option<String>> {
     }))
 }
 
-/// `a::b` for `a/b.warp` ([files.md] §2).
-fn module_path_of(file: &str) -> String {
-    let without_extension = file.strip_suffix(".warp").unwrap_or(file);
-    without_extension.replace('/', "::")
-}
-
 /// The name a directory gives a package that declares none.
 fn directory_name(root: &Path) -> io::Result<String> {
     let absolute = fs::canonicalize(root)?;
@@ -289,7 +284,14 @@ fn directory_name(root: &Path) -> io::Result<String> {
 }
 
 /// A file's tree, or the diagnostics that stopped it becoming one.
-fn read_tree(file: &str, bytes: &[u8]) -> (Option<crate::tree::File>, Vec<Diagnostic>) {
+///
+/// `path` is the module path the file's location derives, which its declaration
+/// must equal ([files.md] §2). A file that disagrees keeps the items it has:
+/// they are the items of the module its location names, and the disagreement is
+/// the declaration's.
+///
+/// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
+fn read_tree(file: &str, path: &str, bytes: &[u8]) -> (Option<crate::tree::File>, Vec<Diagnostic>) {
     let problems = files::check(file, bytes);
     if !problems.is_empty() {
         return (None, problems);
@@ -303,7 +305,8 @@ fn read_tree(file: &str, bytes: &[u8]) -> (Option<crate::tree::File>, Vec<Diagno
         return (None, lexical);
     }
 
-    let (tree, diagnostics) = parser::parse(file, source, &tokens);
+    let (tree, mut diagnostics) = parser::parse(file, source, &tokens);
+    diagnostics.extend(files::mismatch(file, path, &tokens, &tree));
     (Some(tree), diagnostics)
 }
 

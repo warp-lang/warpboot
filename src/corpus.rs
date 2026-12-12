@@ -69,7 +69,8 @@ pub fn run(root: &Path) -> io::Result<Run> {
         for file in files::collect(&case)? {
             let shown = relative(&case, &file);
             let bytes = fs::read(&file)?;
-            produced.extend(files::diagnose(&shown, &bytes));
+            let derived = files::module_path(&shown);
+            produced.extend(files::diagnose(&shown, &derived, &bytes));
         }
 
         let mut diagnostics: Vec<Value> = produced.iter().map(Diagnostic::to_json).collect();
@@ -418,6 +419,24 @@ mod tests {
             run.mismatches[0].detail,
             "diagnostics: expected 0 entries, got 1"
         );
+    }
+
+    #[test]
+    fn a_case_file_whose_declaration_disagrees_with_its_path_is_reported() {
+        let tree = Tree::new("mismatch");
+        tree.write("bad/check/scan.warp", b"module lexer::scan\n");
+
+        let run = tree.run();
+
+        let diagnostic = &run.outcomes[0].to_json()["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "WARP-E0303");
+        assert_eq!(diagnostic["span"]["file"], "check/scan.warp");
+        assert_eq!(
+            diagnostic["message"]["params"],
+            json!({ "declared": "lexer::scan", "derived": "check::scan" })
+        );
+        assert!(diagnostic.get("item").is_none(), "{diagnostic}");
+        assert!(diagnostic.get("fix").is_none(), "{diagnostic}");
     }
 
     #[test]

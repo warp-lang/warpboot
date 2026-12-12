@@ -202,7 +202,7 @@ fn a_missing_final_newline_is_a_diagnostic_and_exit_1() {
 #[test]
 fn a_tree_is_checked_item_by_item() {
     let tree = Tree::new("tree");
-    tree.write("good.warp", TWO);
+    tree.write("a.warp", TWO);
     tree.write("nested/bad.warp", "module nested.bad");
 
     let output = warpboot(&["check", "--json", &tree.root()]);
@@ -212,10 +212,44 @@ fn a_tree_is_checked_item_by_item() {
         serde_json::from_str(stdout(&output).trim()).expect("one response object");
     assert_eq!(
         report["checked"], 2,
-        "the two items of `good.warp`, not the two files"
+        "the two items of `a.warp`, not the two files"
     );
     assert_eq!(report["diagnostics"].as_array().expect("an array").len(), 1);
     assert_eq!(report["diagnostics"][0]["span"]["file"], "nested/bad.warp");
+}
+
+#[test]
+fn a_module_that_disagrees_with_its_file_is_reported_and_exits_1() {
+    let tree = Tree::new("module-mismatch");
+    tree.write("warp.toml", "name = \"mismatch\"\n");
+    tree.write(
+        "check/scan.warp",
+        "module lexer::scan\n\nfn one() -> Int {\n    1\n}\n",
+    );
+
+    let output = warpboot(&["check", "--json", &tree.root()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "errors");
+    assert_eq!(report["checked"], 1);
+    assert_eq!(
+        report["diagnostics"],
+        serde_json::json!([{
+            "code": "WARP-E0303",
+            "severity": "error",
+            "span": { "file": "check/scan.warp", "from": 0, "to": 18 },
+            "message": {
+                "template": "module-path-mismatch",
+                "params": { "declared": "lexer::scan", "derived": "check::scan" }
+            },
+            "docs": "https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0303.md",
+            "related": []
+        }]),
+        "{}",
+        stdout(&output)
+    );
 }
 
 #[test]

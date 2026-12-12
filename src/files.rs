@@ -6,6 +6,10 @@
 //! not UTF-8 at all. None of them needs a parser, and all of them need a place
 //! that is a file rather than an item, which is what contract 2.0 gives them.
 //!
+//! One more is decided by the text once there is a tree, and it is the file's for
+//! the same reason: a file's `module` declaration must equal the path its
+//! location gives it ([files.md] §2).
+//!
 //! [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
 
 use std::fs;
@@ -13,8 +17,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
-use crate::lexer;
+use crate::lexer::{self, Kind, Token};
 use crate::parser;
+use crate::tree::File;
 
 /// The extension a Warp source file has ([files.md] §1).
 pub const EXTENSION: &str = "warp";
@@ -51,12 +56,13 @@ fn walk(path: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-/// Every diagnostic a file has, given the path a client should see.
+/// Every diagnostic a file has, given the path a client should see and the
+/// module path its location gives it ([files.md] §2).
 ///
 /// File-level checks come first, and lexing follows only if they found nothing:
 /// offsets into a file that failed before it became text would be a guess, so a
 /// file that is not text is reported once and not read further.
-pub fn diagnose(file: &str, bytes: &[u8]) -> Vec<Diagnostic> {
+pub fn diagnose(file: &str, derived: &str, bytes: &[u8]) -> Vec<Diagnostic> {
     let mut diagnostics = check(file, bytes);
 
     if diagnostics.is_empty() {
@@ -65,12 +71,102 @@ pub fn diagnose(file: &str, bytes: &[u8]) -> Vec<Diagnostic> {
             diagnostics.extend(lexical);
 
             if diagnostics.is_empty() {
-                diagnostics.extend(parser::parse(file, source, &tokens).1);
+                let (tree, parsed) = parser::parse(file, source, &tokens);
+                diagnostics.extend(parsed);
+                diagnostics.extend(mismatch(file, derived, &tokens, &tree));
             }
         }
     }
 
     diagnostics
+}
+
+/// The module path a file's location derives: its path from the package root
+/// without the extension, with `/` as `::` ([files.md] §2).
+pub fn module_path(file: &str) -> String {
+    let without_extension = file.strip_suffix(".warp").unwrap_or(file);
+    without_extension.replace('/', "::")
+}
+
+/// `WARP-E0303` when a file's `module` declaration is not `derived` ([files.md]
+/// §2, [types.md] §10).
+///
+/// The declaration is the file's rather than an item's: [grammar.md] §2 puts
+/// `module_decl` outside `items`, and the kinds [identity.md] §2 gives IDs do not
+/// include it. So the span is the file's, `item` is absent, and there is no
+/// `fix`: the promised repair rewrites a declaration, and contract §4's edits are
+/// item-addressed ([decision 0005], and `warpboot#76`'s link to `warp#179`).
+///
+/// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
+/// [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
+/// [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
+/// [identity.md]: https://github.com/warp-lang/warp/blob/main/docs/identity.md
+/// [decision 0005]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0005-a-span-names-an-item-or-a-file.md
+pub fn mismatch(
+    file: &str,
+    derived: &str,
+    tokens: &[Token<'_>],
+    tree: &File,
+) -> Option<Diagnostic> {
+    let (from, to) = declaration(tokens)?;
+    if tree.module.is_empty() {
+        return None;
+    }
+
+    let declared = tree.module.join("::");
+    if declared == derived {
+        return None;
+    }
+
+    Some(Diagnostic::with_params(
+        "WARP-E0303",
+        "module-path-mismatch",
+        file,
+        from,
+        to,
+        vec![("declared", declared), ("derived", derived.to_owned())],
+    ))
+}
+
+/// Where the `module` declaration sits in the file's normalized text.
+///
+/// A declaration is the keyword and a path ([grammar.md] §2), and a path is
+/// identifiers joined by `::`. The range runs from `module` to the last byte of
+/// the final segment, and it exists only when the path is whole: a declaration
+/// that stops at a token a path cannot continue with is `WARP-E0019`'s mistake,
+/// and a range over half of it would let a second code report the same line.
+///
+/// [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
+fn declaration(tokens: &[Token<'_>]) -> Option<(usize, usize)> {
+    let mut tokens = tokens
+        .iter()
+        .skip_while(|token| token.kind == Kind::Newline)
+        .peekable();
+    let keyword = tokens.next()?;
+    if keyword.kind != Kind::Keyword || keyword.text != "module" {
+        return None;
+    }
+
+    loop {
+        while tokens
+            .peek()
+            .is_some_and(|token| token.kind == Kind::Newline)
+        {
+            tokens.next();
+        }
+
+        let segment = tokens.next().filter(|token| token.kind == Kind::Ident)?;
+
+        match tokens.peek() {
+            Some(token) if token.kind == Kind::Punct && token.text == "::" => {
+                tokens.next();
+            }
+            Some(token) if matches!(token.kind, Kind::Newline | Kind::Comment | Kind::Eof) => {
+                return Some((keyword.from, segment.to));
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Checks one file's bytes, given the path a client should see.
@@ -164,6 +260,17 @@ mod tests {
             .collect()
     }
 
+    /// Every code `diagnose` reports for a file at `file`.
+    fn diagnosed(file: &str, bytes: &[u8]) -> Vec<&'static str> {
+        diagnose(file, &module_path(file), bytes)
+            .into_iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect()
+    }
+
+    /// The source every mismatch test declares into.
+    const SCAN: &str = "module lexer::scan\n\nfn one() -> Int {\n    1\n}\n";
+
     #[test]
     fn a_clean_file_produces_nothing() {
         assert_eq!(codes("a.warp", b"module a\n"), Vec::<&str>::new());
@@ -205,5 +312,55 @@ mod tests {
             codes("a.warp", b"\xef\xbb\xbfmodule a"),
             ["WARP-E0010", "WARP-E0011"]
         );
+    }
+
+    #[test]
+    fn a_declaration_that_matches_its_location_is_accepted() {
+        assert_eq!(diagnosed("a.warp", b"module a\n"), Vec::<&str>::new());
+        assert_eq!(
+            diagnosed("check/scan.warp", b"module check::scan\n"),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_declaration_that_disagrees_is_the_catalogued_object() {
+        let diagnostics = diagnose("check/scan.warp", "check::scan", SCAN.as_bytes());
+
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics[0].to_json(),
+            serde_json::json!({
+                "code": "WARP-E0303",
+                "severity": "error",
+                "span": { "file": "check/scan.warp", "from": 0, "to": 18 },
+                "message": {
+                    "template": "module-path-mismatch",
+                    "params": { "declared": "lexer::scan", "derived": "check::scan" }
+                },
+                "docs": "https://github.com/warp-lang/warp/blob/main/docs/diagnostics/WARP-E0303.md",
+                "related": []
+            }),
+        );
+        assert_eq!(&SCAN[0..18], "module lexer::scan");
+    }
+
+    #[test]
+    fn the_span_is_the_declaration_where_the_file_puts_it() {
+        let source = "\nmodule b::c\n\nfn one() -> Int {\n    1\n}\n";
+        let diagnostics = diagnose("a.warp", "a", source.as_bytes());
+
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        let span = &diagnostics[0].span;
+        assert_eq!(
+            &source[span.from()..span.to()],
+            "module b::c",
+            "the span is the declaration, not the file"
+        );
+    }
+
+    #[test]
+    fn a_declaration_with_no_path_is_not_a_mismatch() {
+        assert_eq!(diagnosed("a.warp", b"module\n"), ["WARP-E0019"]);
     }
 }
