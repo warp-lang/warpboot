@@ -147,7 +147,7 @@ fn every_id_is_the_same_after_the_package_is_deleted_and_cloned() {
     assert_eq!(before.len(), 1, "the rename registered one: {before:?}");
     let (_, record) = &before[0];
     assert!(
-        record.contains("\"name\":\"uno\"") && record.contains("\"birth\":\"one\""),
+        record.contains("\"name\":\"uno\"") && record.contains("\"birth_name\":\"one\""),
         "the record carries the new name and the birth: {record}"
     );
 
