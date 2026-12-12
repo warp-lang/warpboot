@@ -254,11 +254,8 @@ pub fn run(request: &Request) -> Answer {
             }
         }
 
-        diagnostics.extend(
-            declarations::check(package, &only)
-                .into_iter()
-                .map(Found::File),
-        );
+        let declared = declarations::check(package, &only);
+        diagnostics.extend(declared.into_iter().map(Found::File));
     }
 
     let checked = if only.is_empty() {
