@@ -342,7 +342,7 @@ mod tests {
         let tree = Tree::new("entry-point");
         tree.write(
             "a.warp",
-            "module a\n\nprimitive fn read(path: &String) -> Bytes effect {io}\n\nfn main(args: &List<String>) -> Int {\n    let bytes = read(&\"a\")\n    0\n}\n",
+            "module a\n\nprimitive fn read(path: &String) -> Bytes effect {io}\n\nfn main(args: &List<String>) -> Int {\n    let bytes = read(\"a\")\n    0\n}\n",
         );
 
         let found = tree.found();
