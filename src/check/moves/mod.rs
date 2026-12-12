@@ -30,8 +30,11 @@
 //! **Branches and loops.** A place moved on one path and not on another is moved
 //! on *some* path reaching the use, which is what the use has to be refused for;
 //! each arm of a `match`, each side of an `if`, and a loop body joined with the
-//! state before it are merged that way ([`Ctx::merge`]). A `return`, a `break` and
-//! a `continue` end the path they are on, so the statements after one are not
+//! state before it are merged that way ([`Ctx::merge`]). A loop's body is walked
+//! once, from the state before the loop, so a move made only on a second
+//! iteration is not seen: the code after the loop is still refused, and a use
+//! earlier in the body than the move is not. A `return`, a `break` and a
+//! `continue` end the path they are on, so the statements after one are not
 //! walked: they are unreachable, and refusing a use in them would be reporting
 //! about code the program cannot run.
 //!
