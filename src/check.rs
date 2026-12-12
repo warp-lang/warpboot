@@ -27,6 +27,7 @@ use crate::package::{Package, read_location};
 use crate::records::Disagreement;
 
 mod calls;
+mod declarations;
 
 /// Every item was checked and none has a diagnostic.
 pub const OK: &str = "ok";
@@ -252,6 +253,12 @@ pub fn run(request: &Request) -> Answer {
                 }
             }
         }
+
+        diagnostics.extend(
+            declarations::check(package, &only)
+                .into_iter()
+                .map(Found::File),
+        );
     }
 
     let checked = if only.is_empty() {
