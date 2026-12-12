@@ -8,6 +8,7 @@
 //! [toolchain contract]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 
 pub mod canonical;
+pub mod check;
 pub mod cli;
 pub mod contract;
 pub mod corpus;
