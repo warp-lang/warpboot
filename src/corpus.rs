@@ -1,13 +1,16 @@
 //! Running the corpus, as [corpus.md] §1–§5 defines it.
 //!
 //! A case is a directory of `.warp` files, and its expected result is the
-//! `expected.json` beside them. The comparison is §4's: both sides are sorted by
-//! `(item, span.from, span.to, code)` and compared field by field, and the first
-//! field that differs is named, so a failing run says which case broke and where
-//! without a diff viewer. A case with no `expected.json` is an example and must
-//! produce nothing.
+//! `expected.json` beside them. A case is read the way the checker reads it —
+//! the directory is a package, and its items get the IDs its text derives — so
+//! an expected object may name an item and a span into its printed form
+//! ([toolchain-api.md] §6). The comparison itself is §4's, in [`compare`]: both
+//! sides are sorted by `(item, span.from, span.to, code)` and compared field by
+//! field, and the first field that differs is named. A case with no
+//! `expected.json` is an example and must produce nothing.
 //!
 //! [corpus.md]: https://github.com/warp-lang/warp/blob/main/docs/corpus.md
+//! [toolchain-api.md]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 
 use std::fs;
 use std::io;
@@ -15,8 +18,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::diagnostic::Diagnostic;
+use crate::check::{self, Found};
 use crate::files;
+
+mod compare;
+
+use compare::{compare, shown, sort};
 
 /// One case's record on stdout, as §5 defines it.
 #[derive(Debug)]
@@ -91,22 +98,35 @@ pub fn run(root: &Path) -> io::Result<Run> {
 
 /// Every diagnostic a case produces, sorted as §4 sorts them.
 ///
+/// The case is read by [`check::run`] as one package, item by item, so the
+/// objects compared are the ones the checker answers with — an item-spanned
+/// diagnostic included — rather than a second walk over the files that could
+/// disagree with it.
+///
 /// This is the reading [`run`] compares against a case's `expected.json`, made
 /// public so a property over the corpus reads a case exactly as the corpus does
 /// instead of keeping a second copy of the loop ([`fixcheck`]).
 ///
 /// [`fixcheck`]: crate::fixcheck
 pub fn diagnose_case(case: &Path) -> io::Result<Vec<Value>> {
-    let mut produced = Vec::new();
+    let answer = check::run(&check::Request {
+        roots: vec![case.to_path_buf()],
+        only: Vec::new(),
+    });
 
-    for file in files::collect(case)? {
-        let shown = relative(case, &file);
-        let bytes = fs::read(&file)?;
-        let derived = files::module_path(&shown);
-        produced.extend(files::diagnose(&shown, &derived, &bytes));
+    if let Some(incomplete) = answer
+        .incomplete
+        .iter()
+        .find(|incomplete| incomplete.path.is_some())
+    {
+        return Err(io::Error::other(format!(
+            "{}: {}",
+            shown(case),
+            incomplete.because
+        )));
     }
 
-    let mut diagnostics: Vec<Value> = produced.iter().map(Diagnostic::to_json).collect();
+    let mut diagnostics: Vec<Value> = answer.diagnostics.iter().map(Found::to_json).collect();
     sort(&mut diagnostics);
     Ok(diagnostics)
 }
@@ -128,135 +148,6 @@ pub fn cases(root: &Path) -> io::Result<Vec<PathBuf>> {
     }
 
     Ok(cases)
-}
-
-/// Compares one case's output with its `expected.json`, if it has one.
-fn compare(case: &Path, actual: &[Value]) -> io::Result<Option<String>> {
-    let expected = case.join("expected.json");
-
-    if !expected.is_file() {
-        return Ok(if actual.is_empty() {
-            None
-        } else {
-            first_difference(&json!([]), &json!(actual))
-        });
-    }
-
-    let text = fs::read_to_string(&expected)?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|error| io::Error::other(format!("{}: {error}", shown(&expected))))?;
-    let Some(list) = value.get("diagnostics") else {
-        return Err(io::Error::other(format!(
-            "{}: no `diagnostics` array",
-            shown(&expected)
-        )));
-    };
-
-    let mut list = list.clone();
-    match list.as_array_mut() {
-        Some(items) => {
-            sort(items);
-            Ok(first_difference(
-                &Value::Array(items.clone()),
-                &json!(actual),
-            ))
-        }
-        None => Err(io::Error::other(format!(
-            "{}: `diagnostics` is not an array",
-            shown(&expected)
-        ))),
-    }
-}
-
-/// The first field where `expected` and `actual` disagree, named by its path.
-fn first_difference(expected: &Value, actual: &Value) -> Option<String> {
-    walk("diagnostics", expected, actual)
-}
-
-fn walk(path: &str, expected: &Value, actual: &Value) -> Option<String> {
-    match (expected, actual) {
-        (Value::Array(expected), Value::Array(actual)) => {
-            if expected.len() != actual.len() {
-                return Some(format!(
-                    "{path}: expected {} entries, got {}",
-                    expected.len(),
-                    actual.len()
-                ));
-            }
-
-            for (index, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-                if let Some(difference) = walk(&format!("{path}[{index}]"), expected, actual) {
-                    return Some(difference);
-                }
-            }
-
-            None
-        }
-        (Value::Object(expected), Value::Object(actual)) => {
-            let mut keys: Vec<&String> = expected.keys().collect();
-            keys.extend(actual.keys().filter(|key| !expected.contains_key(*key)));
-
-            for key in keys {
-                let at = format!("{path}.{key}");
-                match (expected.get(key), actual.get(key)) {
-                    (Some(expected), Some(actual)) => {
-                        if let Some(difference) = walk(&at, expected, actual) {
-                            return Some(difference);
-                        }
-                    }
-                    (Some(expected), None) => {
-                        return Some(format!("{at}: expected {}, got nothing", short(expected)));
-                    }
-                    (None, Some(actual)) => {
-                        return Some(format!("{at}: expected nothing, got {}", short(actual)));
-                    }
-                    (None, None) => {}
-                }
-            }
-
-            None
-        }
-        _ if expected == actual => None,
-        _ => Some(format!(
-            "{path}: expected {}, got {}",
-            short(expected),
-            short(actual)
-        )),
-    }
-}
-
-/// A value on one line, so a mismatch stays a line in a terminal.
-fn short(value: &Value) -> String {
-    value.to_string()
-}
-
-/// Sorts diagnostics by `(item, span.from, span.to, code)` (§4).
-fn sort(diagnostics: &mut [Value]) {
-    diagnostics.sort_by_key(key);
-}
-
-fn key(diagnostic: &Value) -> (String, u64, u64, String) {
-    let item = diagnostic
-        .get("item")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let span = diagnostic.get("span");
-    let from = span
-        .and_then(|span| span.get("from"))
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let to = span
-        .and_then(|span| span.get("to"))
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let code = diagnostic
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-
-    (item, from, to, code)
 }
 
 fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
@@ -297,9 +188,6 @@ fn relative(case: &Path, file: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn shown(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +248,74 @@ mod tests {
         \"related\":[]}";
 
     const A_CASE: &str = "module a\n\nfn main() -> Unit {\n    let x = 1;\n}\n";
+
+    /// Two items, so a case can be shown to be more than one file.
+    const TWO: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    2\n}\n";
+
+    #[test]
+    fn a_case_is_read_as_a_package_with_the_ids_its_text_derives() {
+        let tree = Tree::new("package");
+        tree.write("pkg/a.warp", TWO.as_bytes());
+
+        let case = tree.root.join("pkg");
+        let package = crate::package::Package::read(&case).expect("the case reads as a package");
+
+        let ids: Vec<&str> = package.modules()[0]
+            .items
+            .iter()
+            .map(|assigned| assigned.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), 2, "the case holds two items, not one file");
+        assert_eq!(
+            ids[0],
+            crate::identity::id(crate::identity::Kind::Function, "a", "one", 0),
+            "an expected file names the ID the case's text derives (corpus.md §3)"
+        );
+    }
+
+    #[test]
+    fn a_case_is_read_the_way_the_checker_answers() {
+        let tree = Tree::new("as-check");
+        tree.write("pkg/a.warp", A_CASE.as_bytes());
+
+        let case = tree.root.join("pkg");
+        let from_corpus = diagnose_case(&case).expect("the case reads");
+        let answer = check::run(&check::Request {
+            roots: vec![case],
+            only: Vec::new(),
+        });
+        let mut from_check: Vec<Value> = answer.diagnostics.iter().map(Found::to_json).collect();
+        sort(&mut from_check);
+
+        assert_eq!(from_corpus, from_check);
+        assert_eq!(from_corpus.len(), 1);
+        assert_eq!(from_corpus[0]["code"], "WARP-E0002");
+    }
+
+    #[test]
+    fn a_case_is_read_as_a_package_so_its_records_are_read_too() {
+        let tree = Tree::new("records");
+        tree.write("pkg/warp.toml", b"name = \"pkg\"\n");
+        tree.write("pkg/a.warp", b"module a\n\nfn one() -> Int {\n    1\n}\n");
+
+        let gone = crate::identity::id(crate::identity::Kind::Function, "a", "gone", 0);
+        let record = crate::records::Record {
+            kind: crate::identity::Kind::Function,
+            birth_module: "a".to_owned(),
+            birth_name: "gone".to_owned(),
+            ordinal: 0,
+            module: "a".to_owned(),
+            name: "gone".to_owned(),
+            retired: false,
+        };
+        crate::records::Registry::write(&tree.root.join("pkg"), &gone, &record)
+            .expect("the record is written");
+
+        let diagnostics = diagnose_case(&tree.root.join("pkg")).expect("the case reads");
+
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0]["code"], "WARP-E0508");
+    }
 
     #[test]
     fn a_case_with_no_diagnostics_is_ok() {
@@ -441,6 +397,7 @@ mod tests {
     #[test]
     fn a_case_file_whose_declaration_disagrees_with_its_path_is_reported() {
         let tree = Tree::new("mismatch");
+        tree.write("bad/warp.toml", b"name = \"bad\"\n");
         tree.write("bad/check/scan.warp", b"module lexer::scan\n");
 
         let run = tree.run();
@@ -474,6 +431,7 @@ mod tests {
     #[test]
     fn a_file_is_named_by_its_path_inside_the_case() {
         let tree = Tree::new("nested");
+        tree.write("deep/warp.toml", b"name = \"deep\"\n");
         tree.write("deep/inner/a.warp", A_CASE.as_bytes());
         tree.write("deep/outer.warp", b"module outer\n");
 

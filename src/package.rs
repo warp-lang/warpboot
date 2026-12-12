@@ -25,8 +25,27 @@ use crate::parser;
 use crate::records::{Disagreement, Held, Record, Registry};
 use crate::tree::Item;
 
-/// The manifest that makes a directory the module root of a package.
-pub const MANIFEST: &str = "warp.toml";
+pub use crate::files::MANIFEST;
+
+/// Every package a location names ([files.md] §3).
+///
+/// A single file is a package of one. A location with a manifest at or above it
+/// is that one package. A directory with no manifest above it names a package
+/// for every `.warp` file beneath it: each such file is its own package root, so
+/// its module path is its stem rather than its path from the directory the
+/// client named, and a tree of examples is eleven packages rather than one.
+///
+/// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
+pub fn read_location(path: &Path) -> io::Result<Vec<Package>> {
+    if path.is_file() || files::package_root(path).is_some() {
+        return Ok(vec![Package::read(path)?]);
+    }
+
+    files::collect(path)?
+        .into_iter()
+        .map(|file| Package::read(&file))
+        .collect()
+}
 
 /// One package, as a client at one path sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +92,11 @@ impl Package {
     /// package with the file's stem as its name and module path ([files.md] §3).
     /// A single file is a package of one file: its siblings are not its modules,
     /// and it holds no `ids/`, because a package of one has no directory to keep
-    /// records in.
+    /// records in. A path a client named may be neither a root nor a file, which
+    /// is what [`read_location`] settles; this reads the one package `path`
+    /// names as a root of its own.
+    ///
+    /// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
     pub fn read(path: &Path) -> io::Result<Self> {
         let (root, name, single) = locate(path)?;
         let registry = match &single {
@@ -373,13 +396,52 @@ mod tests {
     }
 
     #[test]
-    fn a_package_without_a_manifest_is_named_by_its_directory() {
+    fn a_directory_a_caller_names_is_read_as_a_package() {
         let tree = Tree::new("unnamed");
         tree.write("pkg/a.warp", ONE);
 
         let package = Package::read(&tree.root.join("pkg")).expect("the package reads");
         assert_eq!(package.name(), "pkg");
         assert_eq!(package.modules()[0].path, "a");
+    }
+
+    #[test]
+    fn a_directory_with_no_manifest_above_it_names_a_package_per_file() {
+        let tree = Tree::new("examples");
+        tree.write(
+            "examples/arithmetic/arithmetic.warp",
+            "module arithmetic\n\nfn one() -> Int {\n    1\n}\n",
+        );
+        tree.write("examples/hello/hello.warp", "module hello\n");
+
+        let packages = read_location(&tree.root.join("examples")).expect("the location reads");
+
+        let names: Vec<&str> = packages.iter().map(Package::name).collect();
+        assert_eq!(names, ["arithmetic", "hello"], "one package per file");
+        assert_eq!(
+            packages[0].modules()[0].path,
+            "arithmetic",
+            "the module path is the stem, not the path from the directory named"
+        );
+        assert_eq!(packages[0].modules()[0].file, "arithmetic.warp");
+        assert_eq!(packages[0].modules()[0].items.len(), 1);
+        assert!(packages.iter().all(|package| package.modules().len() == 1));
+    }
+
+    #[test]
+    fn a_file_with_no_manifest_above_it_is_its_own_package() {
+        let tree = Tree::new("one-of-many");
+        tree.write(
+            "examples/arithmetic/arithmetic.warp",
+            "module arithmetic\n\nfn one() -> Int {\n    1\n}\n",
+        );
+
+        let path = tree.root.join("examples/arithmetic/arithmetic.warp");
+        let packages = read_location(&path).expect("the file reads");
+
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].name(), "arithmetic");
+        assert_eq!(packages[0].modules()[0].path, "arithmetic");
     }
 
     #[test]
