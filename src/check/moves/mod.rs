@@ -13,13 +13,13 @@
 //! discarded expression statement. Every one of those is a position §2's sentence
 //! names as moving, and every one of them is walked by [`walk`].
 //!
-//! A place that is only *read* does not move. A borrow's operand, a `match`'s
-//! scrutinee, a `for`'s iterable and an index's base are read positions: using a
-//! moved place there is still `WARP-E0201`, because the value is used again, but
-//! the place is not moved a second time. Whether matching a non-copyable value
-//! moves it, and whether iterating an owned collection does, are
-//! [warpboot#96]'s and [warpboot#83]'s questions, so no move is recorded from
-//! either — and a silence is not an acceptance.
+//! A place that is only *read* does not move. A call's callee, a borrow's operand,
+//! a `match`'s scrutinee, a `for`'s iterable and an index's base are read
+//! positions: using a moved place there is still `WARP-E0201`, because the value
+//! is used again, but the place is not moved a second time. Whether matching,
+//! interpolating or iterating *should* move the place it reads is
+//! [warp#267]'s question and the specification has not answered it, so no move is
+//! recorded from any of them — and a silence is not an acceptance.
 //!
 //! **A copy is not a move.** §2's table is [`Type::is_copyable`], and a value that
 //! copies leaves its place holding one. A place whose type the model does not
@@ -51,6 +51,7 @@
 //! field access resolved through another module ([#70]).
 //!
 //! [model.md]: https://github.com/warp-lang/warp/blob/main/docs/model.md
+//! [warp#267]: https://github.com/warp-lang/warp/issues/267
 //! [warpboot#96]: https://github.com/warp-lang/warpboot/issues/96
 //! [warpboot#83]: https://github.com/warp-lang/warpboot/issues/83
 //! [warpboot#85]: https://github.com/warp-lang/warpboot/issues/85
