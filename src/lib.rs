@@ -12,6 +12,7 @@ pub mod check;
 pub mod cli;
 pub mod contract;
 pub mod corpus;
+pub mod coverage;
 pub mod decode;
 pub mod diagnostic;
 pub mod files;

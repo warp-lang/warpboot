@@ -28,23 +28,26 @@
 
 ## What works today
 
-The command line answers `version`, `help`, `check`, `corpus`, `merge-check`, and `serve`.
+The command line answers `version`, `help`, `check`, `corpus`, `coverage`, `merge-check`, and `serve`.
 
 ```
 $ target/debug/warpboot check target/spec/examples/hello/hello.warp
 ok: 1 files checked, 0 diagnostics, 0 unreadable
 ```
 
-`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `merge-check` asks whether a merge is the merge of the two trees it joined, and `serve` speaks the contract's handshake and the same question over stdin and stdout.
+`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `coverage` asks whether every `1xxx`, `2xxx`, `3xxx`, and `4xxx` code in the pinned specification's catalog has a case in its corpus, and names each code that has none. `merge-check` asks whether a merge is the merge of the two trees it joined, and `serve` speaks the contract's handshake and the same question over stdin and stdout.
 
-The four gates every change passes are the four commands CI runs:
+The gates every change passes are the commands CI runs:
 
 ```
 cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --all-targets
 cargo test --all-targets
+./target/debug/warpboot coverage spec
 ```
+
+The last one reads the catalog from the specification checked out at `SPEC.lock`; a pin that predates `docs/diagnostics.json` cannot be asked which codes there are, and the check prints that it is skipped and why rather than passing quietly.
 
 ## License
 
