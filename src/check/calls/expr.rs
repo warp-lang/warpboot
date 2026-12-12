@@ -35,7 +35,10 @@
 //! an index, a field — is walked for the diagnostics inside it and answers
 //! `None`: its type needs the place model (warpboot#83) or exhaustiveness
 //! (warpboot#92). An `if` and a `while` still check their condition, which is
-//! the condition position §3 names.
+//! the condition position §3 names, and a `for` and a `match` still type the
+//! pattern they hold against the value it matches, which is §6's rule and
+//! [`patterns`]'s work; the names a pattern binds are then what the body is
+//! checked in.
 //!
 //! [decision 0018]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0018-a-dereference-denotes-the-referent.md
 
@@ -44,7 +47,7 @@ use crate::tree::{BinaryOp, Expr, Prim, StringPart};
 use crate::types::Type;
 
 use super::walk;
-use super::{Ctx, effects, literals, lower};
+use super::{Ctx, effects, literals, lower, patterns};
 
 /// The type `value` has, or `None` when this model does not know it.
 ///
@@ -143,19 +146,30 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
             iterable,
             body,
         } => {
-            type_of(ctx, iterable, &below(path, &[Step::field("iterable")]));
+            let found = type_of(ctx, iterable, &below(path, &[Step::field("iterable")]));
+            let element = found.as_ref().and_then(patterns::element);
             ctx.push_scope();
-            ctx.bind_pattern(pattern);
+            patterns::typed(
+                ctx,
+                pattern,
+                element.as_ref(),
+                &below(path, &[Step::field("pattern")]),
+            );
             walk::block(ctx, body, &below(path, &[Step::field("body")]), None);
             ctx.pop_scope();
             None
         }
         Expr::Match { scrutinee, arms } => {
-            type_of(ctx, scrutinee, &below(path, &[Step::field("scrutinee")]));
+            let found = type_of(ctx, scrutinee, &below(path, &[Step::field("scrutinee")]));
             for (at, arm) in arms.iter().enumerate() {
                 let arm_path = below(path, &[Step::field("arms"), Step::index(at)]);
                 ctx.push_scope();
-                ctx.bind_pattern(&arm.pattern);
+                patterns::typed(
+                    ctx,
+                    &arm.pattern,
+                    found.as_ref(),
+                    &below(&arm_path, &[Step::field("pattern")]),
+                );
                 match &arm.value {
                     Expr::Block(block) => {
                         walk::block(ctx, block, &below(&arm_path, &[Step::field("value")]), None);

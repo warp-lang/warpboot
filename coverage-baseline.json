@@ -1,6 +1,6 @@
 {
   "codes": [
-    { "code": "WARP-E0101", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
+    { "code": "WARP-E0101", "reason": "src/check/calls/ raises it for an argument, a return value, a let, a condition, an operand and a pattern literal (warpboot#96); its cases are filed as warp#253 and warp#262 and have not landed" },
     { "code": "WARP-E0102", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
     { "code": "WARP-E0103", "reason": "no compiler path emits it yet; the case lands with the check that raises it (milestone 6)" },
     { "code": "WARP-E0132", "reason": "src/check/calls/effects.rs raises it (warpboot#87); its case is filed as warp#256 and has not landed" },
