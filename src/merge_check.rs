@@ -115,12 +115,12 @@ impl Tree {
             .modules()
             .iter()
             .map(|module| {
-                problems.extend(
-                    module
-                        .problems
-                        .iter()
-                        .map(|problem| (problem.file.clone(), problem.code.to_owned())),
-                );
+                problems.extend(module.problems.iter().map(|problem| {
+                    (
+                        problem.span.file_name().unwrap_or_default().to_owned(),
+                        problem.code.to_owned(),
+                    )
+                }));
                 Module {
                     path: module.path.clone(),
                     items: module
