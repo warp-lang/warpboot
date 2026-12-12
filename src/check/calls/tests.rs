@@ -378,7 +378,7 @@ fn what_the_model_does_not_learn_is_not_a_diagnostic() {
     let case = Case::new("unknown");
     case.write(
         "a.warp",
-        "module a\n\nfn unknown(x: Int) -> Int {\n    let pair = (1, 2)\n    let sum = pair.0 + pair.1\n    let n: U32 = 1\n    let m = other::f(x)\n    let g = x\n    g\n}\n",
+        "module a\n\nfn unknown(x: Int) -> Int {\n    let pair = (1, 2)\n    let sum = pair.0 + pair.1\n    let n: U32 = 1\n    let m = sum\n    let g = x\n    g\n}\n",
     );
 
     assert!(case.objects().is_empty(), "{:#?}", case.objects());

@@ -27,6 +27,7 @@ use crate::package::{Package, read_location};
 use crate::records::Disagreement;
 
 mod calls;
+mod names;
 
 /// Every item was checked and none has a diagnostic.
 pub const OK: &str = "ok";
@@ -231,6 +232,7 @@ pub fn run(request: &Request) -> Answer {
     }
 
     let only: BTreeSet<&str> = request.only.iter().map(String::as_str).collect();
+    let names = names::Table::of(&packages);
     let mut items: Vec<String> = Vec::new();
     for package in &packages {
         for disagreement in package.problems() {
@@ -249,6 +251,7 @@ pub fn run(request: &Request) -> Answer {
                 items.push(assigned.id.clone());
                 if only.is_empty() || only.contains(assigned.id.as_str()) {
                     diagnostics.extend(calls::check(&index, assigned).into_iter().map(Found::File));
+                    diagnostics.extend(names::check(&names, &module.path, assigned));
                 }
             }
         }
