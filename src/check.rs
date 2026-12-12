@@ -28,6 +28,7 @@ use crate::records::Disagreement;
 
 mod calls;
 mod declarations;
+mod moves;
 
 /// Every item was checked and none has a diagnostic.
 pub const OK: &str = "ok";
@@ -252,6 +253,8 @@ pub fn run(request: &Request) -> Answer {
                     diagnostics.extend(calls::check(&index, assigned).into_iter().map(Found::File));
                 }
             }
+
+            diagnostics.extend(moves::check(module, &only).into_iter().map(Found::File));
         }
 
         let declared = declarations::check(package, &only);

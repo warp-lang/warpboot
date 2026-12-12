@@ -28,7 +28,7 @@ use crate::tree::{Prim, Ty};
 use crate::types::Type;
 
 /// The type `value` denotes, written in `module`, naming `params`.
-pub(super) fn ty(value: &Ty, module: &[String], params: &[String]) -> Type {
+pub(crate) fn ty(value: &Ty, module: &[String], params: &[String]) -> Type {
     match value {
         Ty::Prim(prim) => Type::Prim(*prim),
         Ty::Named { path, args } => {
@@ -129,7 +129,7 @@ pub(super) fn known(value: &Type, module: &[String], declares: &BTreeSet<String>
 }
 
 /// Whether `value` names a type parameter anywhere inside it.
-pub(super) fn mentions_param(value: &Type) -> bool {
+pub(crate) fn mentions_param(value: &Type) -> bool {
     match value {
         Type::Param(_) => true,
         Type::Prim(_) | Type::Unit => false,
