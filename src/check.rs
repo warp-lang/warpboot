@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::contract;
 use crate::diagnostic::Diagnostic;
-use crate::package::Package;
+use crate::package::{Package, read_location};
 use crate::records::Disagreement;
 
 /// Every item was checked and none has a diagnostic.
@@ -35,7 +35,9 @@ pub const INCOMPLETE: &str = "incomplete";
 /// What a client asked to check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
-    /// The paths to read as packages; a file is a package of one ([files.md] §3).
+    /// The paths to read as packages; a file is a package of one, and a
+    /// directory with no manifest above it is one package per file ([files.md]
+    /// §3).
     ///
     /// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
     pub roots: Vec<PathBuf>,
@@ -219,8 +221,8 @@ pub fn run(request: &Request) -> Answer {
             continue;
         }
 
-        match Package::read(root) {
-            Ok(package) => packages.push(package),
+        match read_location(root) {
+            Ok(found) => packages.extend(found),
             Err(error) => incomplete.push(Incomplete::path(root, error.to_string())),
         }
     }
@@ -450,6 +452,7 @@ mod tests {
     #[test]
     fn a_record_that_disagrees_names_the_item_and_what_it_contested() {
         let tree = Tree::new("disagreement");
+        tree.write("warp.toml", "name = \"disagreement\"\n");
         tree.write("a.warp", "module a\n\nfn one() -> Int {\n    1\n}\n");
 
         let gone = crate::identity::id(crate::identity::Kind::Function, "a", "gone", 0);
