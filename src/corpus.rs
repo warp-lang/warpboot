@@ -431,11 +431,7 @@ mod tests {
     #[test]
     fn a_file_is_named_by_its_path_inside_the_case() {
         let tree = Tree::new("nested");
-        tree.write(
-            "deep/warp.toml",
-            b"name = \"deep\"
-",
-        );
+        tree.write("deep/warp.toml", b"name = \"deep\"\n");
         tree.write("deep/inner/a.warp", A_CASE.as_bytes());
         tree.write("deep/outer.warp", b"module outer\n");
 
