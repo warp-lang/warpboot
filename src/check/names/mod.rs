@@ -32,6 +32,7 @@ use crate::tree::Item;
 
 use super::Found;
 
+mod bindings;
 mod walk;
 
 #[cfg(test)]
