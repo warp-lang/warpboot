@@ -103,10 +103,18 @@ pub enum Found {
 }
 
 impl Found {
-    /// The path the finding is about, as a client shows it.
+    /// The path or item the finding is about, as a client shows it.
+    ///
+    /// An item diagnostic has no file to sort by, so its item ID stands where
+    /// the path would; the two are unique within one answer.
     pub fn file(&self) -> String {
         match self {
-            Self::File(diagnostic) => diagnostic.file.clone(),
+            Self::File(diagnostic) => diagnostic
+                .span
+                .file_name()
+                .or_else(|| diagnostic.span.item_id())
+                .unwrap_or_default()
+                .to_owned(),
             Self::Record(disagreement) => disagreement.file(),
         }
     }
@@ -114,7 +122,7 @@ impl Found {
     /// The first byte of the span.
     pub fn from(&self) -> usize {
         match self {
-            Self::File(diagnostic) => diagnostic.from,
+            Self::File(diagnostic) => diagnostic.span.from(),
             Self::Record(_) => 0,
         }
     }
@@ -122,7 +130,7 @@ impl Found {
     /// One past the last byte of the span.
     pub fn to(&self) -> usize {
         match self {
-            Self::File(diagnostic) => diagnostic.to,
+            Self::File(diagnostic) => diagnostic.span.to(),
             Self::Record(disagreement) => disagreement.record.to_json().len(),
         }
     }
