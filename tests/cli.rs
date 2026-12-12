@@ -424,3 +424,89 @@ fn semicolon(file: &str, from: usize) -> String {
         from + 1
     )
 }
+
+#[test]
+fn a_specification_without_the_catalog_is_skipped_and_succeeds() {
+    let spec = Tree::new("coverage-skipped");
+
+    let output = warpboot(&["coverage", &spec.root()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("skipped: "), "{text}");
+    assert!(text.contains("docs/diagnostics.json"), "{text}");
+}
+
+#[test]
+fn a_code_of_the_four_classes_with_no_case_exits_1_and_is_named() {
+    let spec = Tree::new("coverage-gap");
+    spec.write(
+        "docs/diagnostics.json",
+        &catalog(&[("WARP-E0132", "effect-not-declared")]),
+    );
+    spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
+    spec.write(
+        "tests/0132-effect-not-declared/expected.json",
+        "{\"contract\":\"3.1.0\",\"diagnostics\":[]}",
+    );
+
+    let output = warpboot(&["coverage", &spec.root()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("WARP-E0132 effect-not-declared: no case under tests/"),
+        "{text}"
+    );
+    assert!(text.contains("0 of 1 codes in classes 1-4"), "{text}");
+}
+
+#[test]
+fn a_code_of_the_four_classes_with_a_case_exits_0() {
+    let spec = Tree::new("coverage-complete");
+    spec.write(
+        "docs/diagnostics.json",
+        &catalog(&[("WARP-E0132", "effect-not-declared")]),
+    );
+    spec.write("tests/0132-effect-not-declared/a.warp", "module a\n");
+    spec.write(
+        "tests/0132-effect-not-declared/expected.json",
+        "{\"contract\":\"3.1.0\",\"diagnostics\":[{\"code\":\"WARP-E0132\"}]}",
+    );
+
+    let output = warpboot(&["coverage", &spec.root()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("1 of 1 codes in classes 1-4 have a case"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn coverage_needs_a_specification() {
+    let output = warpboot(&["coverage"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("needs a specification checkout"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// A catalog holding the given codes, in the shape `warp`'s `docs/diagnostics.json` has.
+fn catalog(codes: &[(&str, &str)]) -> String {
+    let entries: Vec<String> = codes
+        .iter()
+        .map(|(code, template)| {
+            format!(
+                "{{\"code\":\"{code}\",\"severity\":\"error\",\"template\":\"{template}\",\
+                 \"params\":[],\"fix\":false,\
+                 \"governed_by\":[{{\"document\":\"model.md\",\"sections\":\"§9\"}}]}}"
+            )
+        })
+        .collect();
+    format!("{{\"codes\":[{}]}}", entries.join(","))
+}

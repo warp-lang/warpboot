@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use crate::contract;
 use crate::corpus;
+use crate::coverage;
 use crate::merge_check;
 use crate::rpc;
 
@@ -43,6 +44,10 @@ pub enum Command {
     ///
     /// [decision 0004]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0004-merges-are-verified-not-performed.md
     MergeCheck(MergeCheck),
+    /// Whether every code of classes 1-4 has a case ([roadmap.md] §3.3).
+    ///
+    /// [roadmap.md]: https://github.com/warp-lang/warp/blob/main/docs/roadmap.md
+    Coverage(Coverage),
 }
 
 /// `warpboot check [--json] [--contract <version>] [--only <item>]... [path]...`
@@ -84,6 +89,15 @@ pub struct Corpus {
     pub dir: PathBuf,
 }
 
+/// `warpboot coverage [--contract <version>] <spec>`
+#[derive(Debug, PartialEq, Eq)]
+pub struct Coverage {
+    /// The contract version the client was written against.
+    pub contract: Option<String>,
+    /// The specification checkout whose catalog and cases are compared.
+    pub spec: PathBuf,
+}
+
 /// `warpboot serve [--contract <version>]`
 #[derive(Debug, PartialEq, Eq)]
 pub struct Serve {
@@ -111,6 +125,7 @@ where
         "check" => parse_check(rest),
         "serve" => parse_serve(rest),
         "corpus" => parse_corpus(rest),
+        "coverage" => parse_coverage(rest),
         "merge-check" => parse_merge_check(rest),
         other => Err(format!("unknown command `{other}`")),
     }
@@ -199,6 +214,28 @@ fn parse_merge_check(args: &[String]) -> Result<Command, String> {
 }
 
 fn parse_corpus(args: &[String]) -> Result<Command, String> {
+    let (contract, dir) =
+        parse_one_path(args, "corpus", "a directory of cases, e.g. `corpus tests`")?;
+
+    Ok(Command::Corpus(Corpus { contract, dir }))
+}
+
+fn parse_coverage(args: &[String]) -> Result<Command, String> {
+    let (contract, spec) = parse_one_path(
+        args,
+        "coverage",
+        "a specification checkout, e.g. `coverage target/spec`",
+    )?;
+
+    Ok(Command::Coverage(Coverage { contract, spec }))
+}
+
+/// One directory and an optional contract: what `corpus` and `coverage` both take.
+fn parse_one_path(
+    args: &[String],
+    command: &str,
+    needed: &str,
+) -> Result<(Option<String>, PathBuf), String> {
     let mut contract = None;
     let mut dir = None;
 
@@ -212,19 +249,19 @@ fn parse_corpus(args: &[String]) -> Result<Command, String> {
                         .clone(),
                 );
             }
-            path if path.starts_with('-') => return Err(format!("unknown option `{path}`")),
+            option if option.starts_with('-') => return Err(format!("unknown option `{option}`")),
             _ if dir.is_some() => {
-                return Err("`corpus` runs one directory at a time".to_owned());
+                return Err(format!("`{command}` runs one directory at a time"));
             }
             path => dir = Some(PathBuf::from(path)),
         }
     }
 
     let Some(dir) = dir else {
-        return Err("`corpus` needs a directory of cases, e.g. `corpus tests`".to_owned());
+        return Err(format!("`{command}` needs {needed}"));
     };
 
-    Ok(Command::Corpus(Corpus { contract, dir }))
+    Ok((contract, dir))
 }
 
 fn parse_serve(args: &[String]) -> Result<Command, String> {
@@ -281,6 +318,14 @@ pub fn execute(command: Command) -> ExitCode {
                 }
             }
             run_merge_check(&command)
+        }
+        Command::Coverage(command) => {
+            if let Some(asked) = &command.contract {
+                if let Err(why) = contract::accept_contract(asked) {
+                    return fail(why.to_string());
+                }
+            }
+            run_coverage(&command)
         }
         Command::Serve(serve) => {
             if let Some(asked) = &serve.contract {
@@ -364,6 +409,24 @@ fn run_merge_check(command: &MergeCheck) -> ExitCode {
     }
 }
 
+/// Answers whether every code of classes 1-4 has a case: `0` when each has one or
+/// the specification cannot be asked, `1` when one has none. A skip is printed,
+/// because a specification that cannot be asked the question is not an answer.
+fn run_coverage(command: &Coverage) -> ExitCode {
+    let report = match coverage::run(&command.spec) {
+        Ok(report) => report,
+        Err(error) => return fail(error.to_string()),
+    };
+
+    println!("{}", report.to_text());
+
+    if report.passes() {
+        ExitCode::from(EXIT_OK)
+    } else {
+        ExitCode::from(EXIT_DIAGNOSTICS)
+    }
+}
+
 fn display(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -422,6 +485,7 @@ fn print_help() {
     println!("                               check the items of the package at a path, or here");
     println!("  serve                        speak JSON-RPC 2.0 over stdin and stdout");
     println!("  corpus <dir>                 run every case of a corpus under a directory");
+    println!("  coverage <spec>               whether every code of classes 1-4 has a case");
     println!("  merge-check <common> <ours> <theirs> [--merge <tree>]");
     println!("                               whether a merge is the merge of its two trees,");
     println!("                               where common is the merge base");

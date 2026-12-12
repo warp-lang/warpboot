@@ -44,6 +44,14 @@ jobs:
         run: ./target/debug/warpboot corpus spec/examples
       - name: every test matches its expected file
         run: ./target/debug/warpboot corpus spec/tests
+      # Milestone 6's first exit criterion (roadmap §3.3): every `1xxx`, `2xxx`,
+      # `3xxx`, and `4xxx` code in the catalog has a case. The catalog is the
+      # pinned specification's `docs/diagnostics.json`; a pin that predates it
+      # cannot be asked the question, so the check prints the skip and passes
+      # rather than passing silently, and it turns itself on when the pin moves
+      # to a commit that carries the catalog.
+      - name: every code of classes 1-4 has a case
+        run: ./target/debug/warpboot coverage spec
       - name: every test runs, with the corpus present
         env:
           WARPBOOT_SPEC: spec
