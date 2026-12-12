@@ -24,6 +24,9 @@ use crate::tree::File;
 /// The extension a Warp source file has ([files.md] §1).
 pub const EXTENSION: &str = "warp";
 
+/// The manifest that makes a directory a package root ([files.md] §3).
+pub const MANIFEST: &str = "warp.toml";
+
 /// Every `.warp` file at or below `path`, sorted so two runs agree.
 pub fn collect(path: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
@@ -83,9 +86,37 @@ pub fn diagnose(file: &str, derived: &str, bytes: &[u8]) -> Vec<Diagnostic> {
 
 /// The module path a file's location derives: its path from the package root
 /// without the extension, with `/` as `::` ([files.md] §2).
+///
+/// `file` is relative to the root [`package_root`] names, so a file with no
+/// manifest above it is its own root and its stem is the whole path
+/// ([files.md] §3).
 pub fn module_path(file: &str) -> String {
     let without_extension = file.strip_suffix(".warp").unwrap_or(file);
     without_extension.replace('/', "::")
+}
+
+/// The package root that holds `path`: the nearest directory at or above it
+/// that holds a manifest ([files.md] §3).
+///
+/// A package is the directory holding `warp.toml`. A location with no manifest
+/// above it has no package root, and a file there is its own root, whose module
+/// path is its stem. A directory is only the place a client found the files in;
+/// it decides no module path.
+pub fn package_root(path: &Path) -> Option<PathBuf> {
+    let mut at = if path.is_dir() {
+        Some(path)
+    } else {
+        path.parent()
+    };
+
+    while let Some(directory) = at {
+        if directory.join(MANIFEST).is_file() {
+            return Some(directory.to_path_buf());
+        }
+        at = directory.parent();
+    }
+
+    None
 }
 
 /// `WARP-E0303` when a file's `module` declaration is not `derived` ([files.md]
