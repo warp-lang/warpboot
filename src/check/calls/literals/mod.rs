@@ -30,9 +30,10 @@
 //! span. Naming the value and the type it was given is a change to that row,
 //! filed rather than guessed ([warp#250]).
 //!
-//! A string literal is not here either: decision 0020 types one `&String` and an
-//! interpolated one `String`, and the pin predates it, so `warpboot#139` owns
-//! that half.
+//! A string literal is not here either, but not for want of an answer: decision
+//! 0020 fixes its type from its own text — `&String`, or `String` when it
+//! interpolates — so no position decides it, and [`super::expr`] answers it
+//! directly. The integer literal is the only one whose type a position decides.
 //!
 //! [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
 //! [diagnostics.json]: https://github.com/warp-lang/warp/blob/main/docs/diagnostics.json
@@ -143,37 +144,4 @@ fn out_of_range(ctx: &mut Ctx, path: &[Step]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn int() -> Type {
-        Type::Prim(Prim::Int)
-    }
-
-    fn u32() -> Type {
-        Type::Prim(Prim::U32)
-    }
-
-    #[test]
-    fn an_int_literal_fits_both_ends_of_its_range() {
-        assert!(fits(true, 1u128 << 63, &int()), "-9223372036854775808");
-        assert!(
-            fits(false, (1u128 << 63) - 1, &int()),
-            "9223372036854775807"
-        );
-        assert!(!fits(false, 1u128 << 63, &int()), "one past the top");
-        assert!(
-            !fits(true, (1u128 << 63) + 1, &int()),
-            "one past the bottom"
-        );
-    }
-
-    #[test]
-    fn a_u32_literal_is_never_negative_and_fits_at_its_top() {
-        assert!(fits(false, 0, &u32()));
-        assert!(fits(false, u128::from(u32::MAX), &u32()));
-        assert!(!fits(false, u128::from(u32::MAX) + 1, &u32()));
-        assert!(!fits(true, 1, &u32()), "-1");
-        assert!(fits(true, 0, &u32()), "-0 is zero");
-    }
-}
+mod tests;
