@@ -1,0 +1,386 @@
+//! Identity read from the records: a clone, a disagreement, and a merge.
+//!
+//! [Decision 0012] makes `ids/*.id` the identity rather than a cache of it: an
+//! item's ID is the name of its record file, an item no live record names gets a
+//! birth, and a live record that names no item of its own is `WARP-E0508`
+//! ([identity.md] §4). These tests are the three claims that follow from it — a
+//! checkout reproduces every ID, a disagreement is refused with both of its sides,
+//! and `merge-check` can tell a rename from a delete plus a birth — each one
+//! written so that it fails against a compiler that derives IDs from text.
+//!
+//! [Decision 0012]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0012-a-record-is-the-identity.md
+//! [identity.md]: https://github.com/warp-lang/warp/blob/main/docs/identity.md
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use warpboot::identity::{self, Kind};
+use warpboot::merge_check::{self, Answer, Request};
+use warpboot::package::Package;
+use warpboot::records::{Record, Registry};
+
+const MANIFEST: &str = "name = \"header\"\n";
+
+const ONE: &str = "module a\n\nfn one() -> Int {\n    1\n}\n";
+const BOTH: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    2\n}\n";
+const UNO_AND_TWO: &str =
+    "module a\n\nfn uno() -> Int {\n    1\n}\n\nfn two() -> Int {\n    2\n}\n";
+const ONE_EDITED: &str =
+    "module a\n\nfn one() -> Int {\n    10\n}\n\nfn two() -> Int {\n    2\n}\n";
+const UNO_EDITED: &str =
+    "module a\n\nfn uno() -> Int {\n    10\n}\n\nfn two() -> Int {\n    2\n}\n";
+
+/// A throwaway directory of Warp source and records.
+struct Tree {
+    root: PathBuf,
+}
+
+impl Tree {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "warpboot-records-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("the temp root is writable");
+        Self { root }
+    }
+
+    /// A tree with a manifest and the files given as `(path, text)`.
+    fn with(name: &str, files: &[(&str, &str)], records: &[(String, Record)]) -> Self {
+        let tree = Self::new(name);
+        tree.write("warp.toml", MANIFEST);
+        for (path, text) in files {
+            tree.write(path, text);
+        }
+        for (id, record) in records {
+            Registry::write(&tree.root, id, record).expect("the record is writable");
+        }
+        tree
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        let path = self.root.join(relative);
+        fs::create_dir_all(path.parent().expect("a file has a directory"))
+            .expect("the directory is writable");
+        fs::write(path, contents).expect("the file is writable");
+    }
+
+    fn package(&self) -> Package {
+        Package::read(&self.root).expect("the package reads")
+    }
+
+    /// Every record file the tree holds, by name, as it stands.
+    fn records(&self) -> Vec<(String, String)> {
+        let Ok(entries) = fs::read_dir(self.root.join("ids")) else {
+            return Vec::new();
+        };
+        let mut records: Vec<(String, String)> = entries
+            .filter_map(Result::ok)
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    fs::read_to_string(entry.path()).expect("a record reads"),
+                )
+            })
+            .collect();
+        records.sort();
+        records
+    }
+
+    fn id(&self, name: &str) -> String {
+        let package = self.package();
+        item(&package, name).id.clone()
+    }
+
+    fn request(&self, ours: &Tree, theirs: &Tree, merged: &Tree) -> Request {
+        Request {
+            common: self.root.clone(),
+            ours: ours.root.clone(),
+            theirs: theirs.root.clone(),
+            merge: Some(merged.root.clone()),
+        }
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The one item named `name`, wherever it is.
+fn item<'a>(package: &'a Package, name: &str) -> &'a warpboot::package::Assigned {
+    package
+        .modules()
+        .iter()
+        .flat_map(|module| module.items.iter())
+        .find(|item| item.item.name() == name)
+        .unwrap_or_else(|| panic!("no item is named {name}"))
+}
+
+/// A function's record, as registration writes one.
+fn record(module: &str, birth: &str, ordinal: u32, name: &str) -> Record {
+    Record {
+        kind: Kind::Function,
+        module: module.to_owned(),
+        birth: birth.to_owned(),
+        ordinal,
+        name: name.to_owned(),
+        retired: false,
+    }
+}
+
+/// Copies a directory tree, which is what a clone hands a reader.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("the copy's directory is writable");
+    for entry in fs::read_dir(from)
+        .expect("the tree reads")
+        .filter_map(Result::ok)
+    {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).expect("a file is copied");
+        }
+    }
+}
+
+fn codes(answer: &Answer) -> Vec<&'static str> {
+    answer
+        .diagnostics
+        .iter()
+        .map(|finding| finding.code)
+        .collect()
+}
+
+fn named(answer: &Answer) -> Vec<&str> {
+    answer
+        .diagnostics
+        .iter()
+        .map(|finding| finding.item.as_str())
+        .collect()
+}
+
+/// The ID an item has after a move is the one its record's file name gives it.
+#[test]
+fn a_clone_reproduces_every_id_from_the_records() {
+    let tree = Tree::with("clone", &[("a.warp", ONE)], &[]);
+    let born = tree.package();
+    let one = item(&born, "one").id.clone();
+    let record = item(&born, "one").record.clone();
+    assert_eq!(
+        one,
+        identity::id(Kind::Function, "a", "one", 0),
+        "an unregistered item gets its birth"
+    );
+    Registry::write(&tree.root, &one, &record).expect("the record is writable");
+
+    // The item moves to another module: the record's `module` is rewritten and its
+    // file's name — the ID — is left alone ([identity.md] §3). Re-deriving from the
+    // record's fields would give the new module's birth instead.
+    tree.write("a.warp", "module a\n");
+    tree.write("b.warp", ONE);
+    let mut moved = record.clone();
+    moved.module = "b".to_owned();
+    Registry::write(&tree.root, &one, &moved).expect("the record is writable");
+
+    let after = tree.package();
+    assert_eq!(item(&after, "one").id, one, "a move keeps the ID");
+    assert_ne!(
+        one,
+        identity::id(Kind::Function, "b", "one", 0),
+        "the moved item's ID is not its new module's birth"
+    );
+    assert!(after.problems().is_empty(), "{:?}", after.problems());
+
+    // A clone is the files and nothing else, so the copy is the whole answer.
+    let clone = Tree::new("clone-copy");
+    copy(&tree.root, &clone.root);
+    let records = tree.records();
+    drop(tree);
+
+    let cloned = clone.package();
+    assert!(cloned.problems().is_empty(), "a clone reads");
+    assert_eq!(
+        item(&cloned, "one").id,
+        one,
+        "the clone's ID is the record's"
+    );
+    assert_eq!(
+        clone.records(),
+        records,
+        "the records are the identity, byte for byte"
+    );
+}
+
+/// A live record that names no item is refused, with both sides of the disagreement.
+#[test]
+fn a_record_that_names_no_item_is_e0508_and_reads_nothing_further() {
+    let gone = identity::id(Kind::Function, "a", "gone", 0);
+    let tree = Tree::with(
+        "disagrees",
+        &[("a.warp", ONE)],
+        &[(gone.clone(), record("a", "gone", 0, "gone"))],
+    );
+
+    let package = tree.package();
+    assert!(
+        package
+            .modules()
+            .iter()
+            .all(|module| module.items.is_empty()),
+        "a disagreement reads nothing further"
+    );
+
+    let problems = package.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let object = problems[0].to_json();
+    assert_eq!(object["code"], "WARP-E0508");
+    assert_eq!(object["message"]["template"], "record-disagrees-with-tree");
+    assert_eq!(object["message"]["params"]["item"], gone);
+    assert_eq!(
+        object["message"]["params"]["record"],
+        record("a", "gone", 0, "gone").to_json(),
+        "the record's value"
+    );
+    assert_eq!(
+        object["message"]["params"]["tree"],
+        Value::Null,
+        "the tree holds no item at the record's module and name"
+    );
+    assert_eq!(
+        object["span"]["file"],
+        format!("ids/{}.id", &gone[3..]),
+        "the record's own file"
+    );
+}
+
+/// Two live records that name one item are both refused, and each names it.
+#[test]
+fn two_live_records_that_name_one_item_name_it_from_both_sides() {
+    let one = identity::id(Kind::Function, "a", "one", 0);
+    let other = identity::id(Kind::Function, "a", "first", 0);
+    let tree = Tree::with(
+        "shared",
+        &[("a.warp", ONE)],
+        &[
+            (one.clone(), record("a", "one", 0, "one")),
+            (other.clone(), record("a", "first", 0, "one")),
+        ],
+    );
+
+    let package = tree.package();
+    let problems = package.problems();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    for problem in problems {
+        assert_eq!(problem.tree, Some((one.clone(), Kind::Function)));
+    }
+}
+
+/// The toolchain refuses the package rather than answering about it.
+#[test]
+fn merge_check_cannot_decide_a_tree_whose_records_disagree() {
+    let gone = identity::id(Kind::Function, "a", "gone", 0);
+    let common = Tree::with("refuse-common", &[("a.warp", ONE)], &[]);
+    let ours = Tree::with(
+        "refuse-ours",
+        &[("a.warp", ONE)],
+        &[(gone.clone(), record("a", "gone", 0, "gone"))],
+    );
+    let theirs = Tree::with("refuse-theirs", &[("a.warp", ONE)], &[]);
+    let merged = Tree::with("refuse-merged", &[("a.warp", ONE)], &[]);
+
+    let answer = merge_check::check(&common.request(&ours, &theirs, &merged));
+
+    assert_eq!(
+        answer.status,
+        merge_check::INCOMPLETE,
+        "{}",
+        answer.to_json()
+    );
+    let codes: Vec<&str> = answer
+        .incomplete
+        .iter()
+        .map(|(_, code)| code.as_str())
+        .collect();
+    assert_eq!(codes, ["WARP-E0508"]);
+}
+
+/// A rename is one item's edit, so a rename and an edit of that item are refused
+/// as one item touched twice — not as a deletion beside a birth.
+#[test]
+fn merge_check_reads_a_rename_as_one_edit_and_refuses_it_beside_an_edit() {
+    let one = identity::id(Kind::Function, "a", "one", 0);
+    let two = identity::id(Kind::Function, "a", "two", 0);
+    let base = [
+        (one.clone(), record("a", "one", 0, "one")),
+        (two.clone(), record("a", "two", 0, "two")),
+    ];
+    let mut renamed = base.clone();
+    renamed[0].1.name = "uno".to_owned();
+
+    let common = Tree::with("rename-common", &[("a.warp", BOTH)], &base);
+    let ours = Tree::with("rename-ours", &[("a.warp", UNO_AND_TWO)], &renamed);
+    let theirs = Tree::with("rename-theirs", &[("a.warp", ONE_EDITED)], &base);
+    let merged = Tree::with("rename-merged", &[("a.warp", UNO_EDITED)], &renamed);
+
+    let answer = merge_check::check(&common.request(&ours, &theirs, &merged));
+    assert_eq!(answer.status, merge_check::ERRORS, "{}", answer.to_json());
+    assert_eq!(codes(&answer), ["WARP-E0502"], "one item, touched twice");
+    assert_eq!(named(&answer), [one.as_str()], "the ID is the record's");
+
+    // The same four trees carry no records: the rename is then a birth and the edit
+    // is beside a deletion, which is the other reading of the same text.
+    let bare = |name: &str, text: &str| Tree::with(name, &[("a.warp", text)], &[]);
+    let common = bare("bare-common", BOTH);
+    let ours = bare("bare-ours", UNO_AND_TWO);
+    let theirs = bare("bare-theirs", ONE_EDITED);
+    let merged = bare("bare-merged", UNO_EDITED);
+
+    let answer = merge_check::check(&common.request(&ours, &theirs, &merged));
+    assert_eq!(codes(&answer), ["WARP-E0501"], "an edit beside a deletion");
+}
+
+/// A rename on one side and an unrelated edit on the other compose, and the
+/// composed state is the merge's tree with the same IDs.
+#[test]
+fn a_rename_and_an_edit_of_two_items_compose_and_keep_every_id() {
+    let one = identity::id(Kind::Function, "a", "one", 0);
+    let two = identity::id(Kind::Function, "a", "two", 0);
+    let base = [
+        (one.clone(), record("a", "one", 0, "one")),
+        (two.clone(), record("a", "two", 0, "two")),
+    ];
+    let mut renamed = base.clone();
+    renamed[0].1.name = "uno".to_owned();
+    let edited = "module a\n\nfn uno() -> Int {\n    1\n}\n\nfn two() -> Int {\n    20\n}\n";
+
+    let common = Tree::with("compose-common", &[("a.warp", BOTH)], &base);
+    let ours = Tree::with("compose-ours", &[("a.warp", UNO_AND_TWO)], &renamed);
+    let theirs = Tree::with(
+        "compose-theirs",
+        &[(
+            "a.warp",
+            "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    20\n}\n",
+        )],
+        &base,
+    );
+    let merged = Tree::with("compose-merged", &[("a.warp", edited)], &renamed);
+
+    let answer = merge_check::check(&common.request(&ours, &theirs, &merged));
+
+    assert_eq!(answer.status, merge_check::OK, "{}", answer.to_json());
+    assert_eq!(answer.merge, answer.merged);
+    assert!(answer.diagnostics.is_empty(), "{:?}", answer.diagnostics);
+    assert!(answer.differing.is_empty(), "{:?}", answer.differing);
+    assert_eq!(
+        merged.id("uno"),
+        one,
+        "the renamed item still has the record's ID"
+    );
+    assert_eq!(merged.id("two"), two);
+}

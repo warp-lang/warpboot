@@ -8,10 +8,11 @@
 use std::io;
 use std::path::Path;
 
-use crate::identity::{self, Record, Registry};
+use crate::identity;
 use crate::package::Package;
 use crate::parser;
 use crate::printer;
+use crate::records::{Record, Registry};
 use crate::tree::{File, Item};
 
 use super::{EXPECTATION_MISMATCH, Edit, MALFORMED_SUBTREE, Rejection, UNKNOWN_ITEM};
@@ -40,14 +41,24 @@ pub(crate) struct ItemState {
 pub(crate) struct State {
     pub(crate) name: String,
     pub(crate) modules: Vec<ModuleState>,
-    /// The records a `delete` retired, with the edit that retired them.
-    pub(crate) retired: Vec<(usize, Record)>,
+    /// The records a `delete` retired, with their IDs and the edit that retired them.
+    pub(crate) retired: Vec<(usize, String, Record)>,
 }
 
 impl State {
     /// The package at `root`, as it is before the patch.
+    ///
+    /// A package whose records disagree with its tree holds no items, and a patch
+    /// is not applied to a tree the toolchain could not read ([identity.md] §4):
+    /// what a patch returns for such a package is undecided (warp#157).
     pub(crate) fn read(root: &Path) -> io::Result<Self> {
         let package = Package::read(root)?;
+        if let Some(problem) = package.problems().first() {
+            return Err(io::Error::other(format!(
+                "{}; a patch against a package whose records disagree is undecided (warp#157)",
+                problem.to_line()
+            )));
+        }
         Ok(Self {
             name: package.name().to_owned(),
             retired: Vec::new(),
@@ -222,16 +233,15 @@ impl State {
             std::fs::write(root.join(&module.file), text)?;
         }
 
-        let registry = Registry::default();
         for module in &self.modules {
             for item in &module.items {
                 if item.rewritten {
-                    registry.write(root, &item.record)?;
+                    Registry::write(root, &item.id, &item.record)?;
                 }
             }
         }
-        for (_, record) in &self.retired {
-            registry.write(root, record)?;
+        for (_, id, record) in &self.retired {
+            Registry::write(root, id, record)?;
         }
         Ok(())
     }

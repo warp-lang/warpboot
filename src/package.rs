@@ -2,10 +2,13 @@
 //!
 //! A revision identifies a state of the whole tree ([identity.md] §6), so it
 //! needs a state to identify: every `.warp` file under one root, each becoming
-//! the module its path names, each item carrying the ID its record gives it or
-//! the birth it would be registered with. Reading never writes ([identity.md]
-//! §4), and a module that cannot be read contributes its diagnostics and no
-//! items rather than a guess at what it meant.
+//! the module its path names, each item carrying the ID of the record that names
+//! it, or the birth it would be registered with when no record does ([identity.md]
+//! §4). Reading never writes, and a module that cannot be read contributes its
+//! diagnostics and no items rather than a guess at what it meant. A live record
+//! that names no item of its own is `WARP-E0508`, and a package that holds one
+//! reads nothing further: [`Package::problems`] is what it reports instead of a
+//! tree.
 //!
 //! [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
 //! [identity.md]: https://github.com/warp-lang/warp/blob/main/docs/identity.md
@@ -16,9 +19,10 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostic::Diagnostic;
 use crate::files;
-use crate::identity::{self, Record, Registry};
+use crate::identity;
 use crate::lexer;
 use crate::parser;
+use crate::records::{Disagreement, Held, Record, Registry};
 use crate::tree::Item;
 
 /// The manifest that makes a directory the module root of a package.
@@ -30,6 +34,7 @@ pub struct Package {
     root: PathBuf,
     name: String,
     modules: Vec<Module>,
+    problems: Vec<Disagreement>,
 }
 
 /// One module, which is one file.
@@ -106,11 +111,29 @@ impl Package {
         }
 
         modules.sort_by(|left, right| left.path.cmp(&right.path));
+
+        let problems = registry.disagreements(&held_of(&modules));
+        if !problems.is_empty() {
+            for module in &mut modules {
+                module.items.clear();
+            }
+        }
+
         Ok(Self {
             root,
             name,
             modules,
+            problems,
         })
+    }
+
+    /// Every live record that disagrees with the tree ([identity.md] §4).
+    ///
+    /// A package that holds one holds no items: reading stops at the
+    /// disagreement rather than guessing which of the record and the text is
+    /// right, and the two readings are opposite repairs.
+    pub fn problems(&self) -> &[Disagreement] {
+        &self.problems
     }
 
     /// The package root.
@@ -175,6 +198,21 @@ impl Package {
             })
             .collect()
     }
+}
+
+/// Every item the modules hold, as the disagreement check reads them.
+fn held_of(modules: &[Module]) -> Vec<Held<'_>> {
+    modules
+        .iter()
+        .flat_map(|module| {
+            module.items.iter().map(move |assigned| Held {
+                module: &module.path,
+                kind: identity::Kind::of(&assigned.item),
+                name: assigned.item.name(),
+                id: &assigned.id,
+            })
+        })
+        .collect()
 }
 
 /// The root, the package name, and the stem when `path` is a single file.
@@ -261,7 +299,8 @@ fn read_tree(file: &str, bytes: &[u8]) -> (Option<crate::tree::File>, Vec<Diagno
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{Kind, Record};
+    use crate::identity::Kind;
+    use crate::records::Record;
 
     /// A throwaway package under the system temp directory.
     struct Tree {
@@ -439,10 +478,7 @@ mod tests {
             name: "parse_header".to_owned(),
             retired: false,
         };
-        assert_eq!(record.id(), derived);
-        Registry::default()
-            .write(&tree.root, &record)
-            .expect("the record is writable");
+        Registry::write(&tree.root, &derived, &record).expect("the record is writable");
 
         let after = tree.read();
         assert_eq!(after.modules()[0].items[0].id, derived);
