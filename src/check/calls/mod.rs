@@ -16,16 +16,21 @@
 //! and an operand of §7's arithmetic. A contract clause is the same code in a
 //! sixth position and is not here (warpboot#88).
 //!
+//! §7's other half is the literal: an integer literal is untyped until its
+//! context fixes it, and a literal outside the range of the type it was given is
+//! `WARP-E0203 literal-out-of-range`. What fixes one is a position that writes a
+//! type, so it is [`expr::type_in`]'s answer and [`literals`] checks the value
+//! against it; an operand of a binary operator is not such a position until
+//! warp#245 decides whether the other operand is ([`literals`] says why).
+//!
 //! **What a position does not know is not a diagnostic.** Typing is as complete
-//! as the model is: an `Int` literal is untyped until a context fixes it (§7),
-//! and a literal's context is warpboot#80; a field, an index, `.len`, `try`, a
-//! struct or error literal, a `match`, and a path that names another module are
-//! the place and resolution units (warpboot#70, #83); a signature that names a
-//! type parameter needs inference (warpboot#81). Each of those answers `None`,
-//! and a position whose found or expected type is unknown reports nothing rather
-//! than a guess. That is also why no case at the pin changes its answer: an
-//! example that uses a construct this module cannot type is silent, not newly
-//! wrong.
+//! as the model is: a field, an index, `.len`, `try`, a struct or error literal,
+//! a `match`, and a path that names another module are the place and resolution
+//! units (warpboot#70, #83); a signature that names a type parameter needs
+//! inference (warpboot#81). Each of those answers `None`, and a position whose
+//! found or expected type is unknown reports nothing rather than a guess. That is
+//! also why no case at the pin changes its answer: an example that uses a
+//! construct this module cannot type is silent, not newly wrong.
 //!
 //! A type is unknown, and no `E0101` is reported for it, when it names a declared
 //! type this module does not declare ([`lower::known`]). A name that denotes no
@@ -63,6 +68,7 @@ use crate::types::Type;
 
 mod cast;
 mod expr;
+mod literals;
 mod lower;
 mod walk;
 

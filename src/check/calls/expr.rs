@@ -2,17 +2,22 @@
 //!
 //! This is the typing the two codes need and no more, and the `None` is part of
 //! the interface: [`type_of`] answers `None` wherever the model does not reach
-//! yet — an untyped `Int` literal (§7), a place (`.len`, a field, an index), a
-//! `try`, a literal of a type the source does not write, a signature that names
-//! a type parameter — and a caller that gets `None` reports nothing. A position
-//! is never guessed at, so nothing here can produce a diagnostic the
-//! specification would not.
+//! yet — a place (`.len`, a field, an index), a `try`, a literal of a type the
+//! source does not write, a signature that names a type parameter — and a caller
+//! that gets `None` reports nothing. A position is never guessed at, so nothing
+//! here can produce a diagnostic the specification would not.
+//!
+//! [`type_of`] is a value's own type, where no position requires one. [`type_in`]
+//! is a value in a position, where the position's written type fixes what the
+//! value is: it is the difference between an integer literal's default `Int`
+//! (§8) and the `U32` a `let` annotation gives it (§7), and it is what makes
+//! `WARP-E0203 literal-out-of-range` a question at all ([`literals`]).
 //!
 //! What is typed, and by which section:
 //!
 //! - a float literal is `F64` and a `Bool` literal is `Bool` (§7 and §2), and
-//!   `()` is the unit type (§2); an `Int` literal is untyped until a context
-//!   fixes it, and that context is warpboot#80, so it is `None` here;
+//!   `()` is the unit type (§2); an integer literal is untyped until a position
+//!   fixes it, which is §7's rule and [`type_in`]'s job, so it is `None` here;
 //! - a name is what it is bound to — a parameter, a `let`, a `for` binding, an
 //!   arm's field — or an item of this module: a function's `fn` type (§3) or a
 //!   constant's declared type, through [`super::Index`];
@@ -37,7 +42,7 @@ use crate::tree::{BinaryOp, Expr, Prim, StringPart};
 use crate::types::Type;
 
 use super::walk;
-use super::{Ctx, lower};
+use super::{Ctx, literals, lower};
 
 /// The type `value` has, or `None` when this model does not know it.
 ///
@@ -110,18 +115,7 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
             type_of(ctx, value, &below(path, &[Step::field("value")]));
             Some(lower::ty(ty, ctx.module(), &ctx.params))
         }
-        Expr::Tuple(items) => {
-            let mut members = Vec::with_capacity(items.len());
-            for (at, item) in items.iter().enumerate() {
-                let member = type_of(
-                    ctx,
-                    item,
-                    &below(path, &[Step::field("items"), Step::index(at)]),
-                )?;
-                members.push(member);
-            }
-            Some(Type::Tuple(members))
-        }
+        Expr::Tuple(items) => tuple(ctx, items, path, None),
         Expr::Block(block) => walk::block(ctx, block, &below(path, &[Step::field("block")]), None),
         Expr::If {
             condition,
@@ -196,13 +190,122 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
     }
 }
 
+/// The type a value has in a position that requires `expected` (§3, §7, §8).
+///
+/// A position is where the source writes the type the value must have: a `let`
+/// annotation, a call's argument through its parameter, a returned value, and a
+/// condition (which is `Bool`, so an integer literal there is the `Int` §8
+/// defaults to and `E0101` reports the condition). `None` is a position that
+/// writes no type — a `let` with no annotation — where §8 infers the value's
+/// own: `let x = 1` is an `Int`.
+///
+/// Only three shapes answer differently from [`type_of`], because only they are
+/// what a written type can fix:
+///
+/// - an integer literal takes the type the position requires, or `Int` when it
+///   requires none, and is `WARP-E0203`'s question when it does not fit
+///   ([`literals`]). `-1` is such a literal: its sign is part of the value, so
+///   `let n: U32 = -1` is one that does not fit, not a negation of one that does;
+/// - a tuple's members take the member types the position writes, so `let t:
+///   (U32, U32) = (1, 2)` is two `U32`s rather than two `Int`s and no `E0101`;
+/// - a reference's referent takes the referent the position writes, so `let r:
+///   &U32 = &1` is a `&U32`.
+///
+/// Everything else is its own type. A binary operator is not a position for its
+/// operands ([warp#245]), and a cast's value is not one: §7's conversion whose
+/// value is out of range aborts at run time rather than refusing the program. A
+/// block, an `if` and a `match` are their own type (warpboot#92), so a literal
+/// directly inside one is not fixed by the position around it; the block that is
+/// a function's body is, because [`super::check`] hands it the return type.
+///
+/// [warp#245]: https://github.com/warp-lang/warp/issues/245
+pub(super) fn type_in(
+    ctx: &mut Ctx,
+    value: &Expr,
+    path: &[Step],
+    expected: Option<&Type>,
+) -> Option<Type> {
+    match value {
+        Expr::Int(_) => literals::integer(ctx, value, path, expected),
+        Expr::Neg(inner) if matches!(inner.as_ref(), Expr::Int(_)) => {
+            literals::integer(ctx, value, path, expected)
+        }
+        Expr::Tuple(items) => tuple(ctx, items, path, expected),
+        Expr::Borrow(inner) => reference(ctx, value, inner, path, expected),
+        Expr::BorrowMut(inner) => reference(ctx, value, inner, path, expected),
+        _ => type_of(ctx, value, path),
+    }
+}
+
+/// A tuple, its members typed by the member types `expected` writes.
+///
+/// A tuple whose written type has another arity is not a context for its
+/// members, and the whole tuple is what `E0101` compares.
+fn tuple(ctx: &mut Ctx, items: &[Expr], path: &[Step], expected: Option<&Type>) -> Option<Type> {
+    let written = match expected {
+        Some(Type::Tuple(members)) if members.len() == items.len() => Some(members),
+        _ => None,
+    };
+
+    let mut members = Vec::with_capacity(items.len());
+    for (at, item) in items.iter().enumerate() {
+        let at_path = below(path, &[Step::field("items"), Step::index(at)]);
+        let member = match written {
+            Some(written) => type_in(ctx, item, &at_path, Some(&written[at]))?,
+            None => type_in(ctx, item, &at_path, None)?,
+        };
+        members.push(member);
+    }
+
+    Some(Type::Tuple(members))
+}
+
+/// A `&value` or a `&mut value`, typed from the reference a position writes.
+///
+/// A position that writes no reference, or writes the other kind, is not this
+/// value's context: a shared borrow where an exclusive one is required is
+/// `E0101`'s comparison to make, and the node is its own type ([`type_of`]).
+fn reference(
+    ctx: &mut Ctx,
+    value: &Expr,
+    inner: &Expr,
+    path: &[Step],
+    expected: Option<&Type>,
+) -> Option<Type> {
+    let referent = match (value, expected) {
+        (Expr::Borrow(_), Some(Type::Ref { ty, .. }))
+        | (Expr::BorrowMut(_), Some(Type::RefMut { ty, .. })) => Some(ty.as_ref()),
+        _ => None,
+    };
+    let Some(referent) = referent else {
+        return type_of(ctx, value, path);
+    };
+
+    let inner = type_in(
+        ctx,
+        inner,
+        &below(path, &[Step::field("value")]),
+        Some(referent),
+    )?;
+    Some(match value {
+        Expr::BorrowMut(_) => Type::RefMut {
+            lifetime: None,
+            ty: Box::new(inner),
+        },
+        _ => Type::Ref {
+            lifetime: None,
+            ty: Box::new(inner),
+        },
+    })
+}
+
 /// A call: the count first, then each argument, then what the callee returns.
 fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Type> {
     let callee_path = below(path, &[Step::field("callee")]);
     let found = type_of(ctx, callee, &callee_path);
     let Some(Type::Fn { params, returns }) = found else {
         for (at, arg) in args.iter().enumerate() {
-            type_of(ctx, arg, &argument(path, at));
+            type_in(ctx, arg, &argument(path, at), None);
         }
         return None;
     };
@@ -214,13 +317,13 @@ fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Ty
             ctx.argument_count(&id, args.len(), takes, path);
         }
         for (at, arg) in args.iter().enumerate() {
-            type_of(ctx, arg, &argument(path, at));
+            type_in(ctx, arg, &argument(path, at), None);
         }
         return None;
     }
 
     for (at, (arg, expected)) in args.iter().zip(params.iter()).enumerate() {
-        let found = type_of(ctx, arg, &argument(path, at));
+        let found = type_in(ctx, arg, &argument(path, at), Some(expected));
         ctx.compare(found.as_ref(), expected, &argument(path, at));
     }
 
@@ -275,7 +378,7 @@ fn both(left: &Option<Type>, right: &Option<Type>, wanted: &Type) -> Option<Type
 
 /// The condition position: `Bool`, and nothing else (R9, §7).
 fn condition_position(ctx: &mut Ctx, condition: &Expr, path: &[Step]) {
-    let found = type_of(ctx, condition, path);
+    let found = type_in(ctx, condition, path, Some(&Type::Prim(Prim::Bool)));
     ctx.compare(found.as_ref(), &Type::Prim(Prim::Bool), path);
 }
 

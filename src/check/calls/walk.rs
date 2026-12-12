@@ -8,7 +8,9 @@
 //! Every statement is walked, and a statement has a position exactly where §3's
 //! row names one: a `let` with a written type puts its initializer in one, a
 //! `return` puts its value in one, and an assignment, a discarded expression, a
-//! `break` and a `continue` are checked only for whatever is inside them. An
+//! `break` and a `continue` are checked only for whatever is inside them. A
+//! `let` with no written type is a position too: §8 infers the local from its
+//! initializer, so `let x = 1` is an `Int` (see [`expr::type_in`]). An
 //! assignment's target and value are typed to find calls and arithmetic inside
 //! them and are not compared to each other: §3's row does not name assignment,
 //! and a code is one condition.
@@ -44,7 +46,7 @@ pub(super) fn block(
     let value = match &block.value {
         Some(value) => {
             let at = below(path, &[Step::field("value")]);
-            let found = expr::type_of(ctx, value, &at);
+            let found = expr::type_in(ctx, value, &at, expected);
             if let Some(expected) = expected {
                 ctx.compare(found.as_ref(), expected, &at);
             }
@@ -61,15 +63,15 @@ fn walk_statement(ctx: &mut Ctx, each: &Statement, path: &[Step]) {
     match each {
         Statement::Let(binding) => {
             let at = below(path, &[Step::field("value")]);
-            let found = expr::type_of(ctx, &binding.value, &at);
 
             let ty = match &binding.ty {
                 Some(written) => {
                     let declared = lower::ty(written, ctx.module(), &ctx.params);
+                    let found = expr::type_in(ctx, &binding.value, &at, Some(&declared));
                     ctx.compare(found.as_ref(), &declared, &at);
                     Some(declared)
                 }
-                None => found,
+                None => expr::type_in(ctx, &binding.value, &at, None),
             };
 
             ctx.bind(&binding.name, ty);
@@ -84,8 +86,8 @@ fn walk_statement(ctx: &mut Ctx, each: &Statement, path: &[Step]) {
         Statement::Return { value, .. } => match value {
             Some(value) => {
                 let at = below(path, &[Step::field("value")]);
-                let found = expr::type_of(ctx, value, &at);
                 let expected = ctx.returns.clone();
+                let found = expr::type_in(ctx, value, &at, Some(&expected));
                 ctx.compare(found.as_ref(), &expected, &at);
             }
             None => {
