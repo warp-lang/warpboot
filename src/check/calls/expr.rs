@@ -44,7 +44,7 @@ use crate::tree::{BinaryOp, Expr, Prim, StringPart};
 use crate::types::Type;
 
 use super::walk;
-use super::{Ctx, literals, lower};
+use super::{Ctx, effects, literals, lower};
 
 /// The type `value` has, or `None` when this model does not know it.
 ///
@@ -328,7 +328,13 @@ fn reference(
 }
 
 /// A call: the count first, then each argument, then what the callee returns.
+///
+/// The effects come before any of that: §9's subset rule is about the callee's
+/// signature and not about its types, so a call whose callee this module declares
+/// is judged whether or not the model can type it ([`effects`]).
 fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Type> {
+    effects::check(ctx, callee, path);
+
     let callee_path = below(path, &[Step::field("callee")]);
     let found = type_of(ctx, callee, &callee_path);
     let Some(Type::Fn { params, returns }) = found else {
@@ -340,7 +346,7 @@ fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Ty
 
     let takes = params.len();
     if takes != args.len() {
-        if let Some(id) = ctx.callee_id(callee) {
+        if let Some((id, _)) = ctx.callee(callee) {
             let id = id.to_owned();
             ctx.argument_count(&id, args.len(), takes, path);
         }
