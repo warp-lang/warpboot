@@ -18,6 +18,8 @@
 //! - a float literal is `F64` and a `Bool` literal is `Bool` (§7 and §2), and
 //!   `()` is the unit type (§2); an integer literal is untyped until a position
 //!   fixes it, which is §7's rule and [`type_in`]'s job, so it is `None` here;
+//! - a string literal is `&String`, or `String` when it interpolates ([decision
+//!   0020]): §7 fixes that from the literal's text, so no position decides it;
 //! - a name is what it is bound to — a parameter, a `let`, a `for` binding, an
 //!   arm's field — or an item of this module: a function's `fn` type (§3) or a
 //!   constant's declared type, through [`super::Index`];
@@ -56,8 +58,10 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
         Expr::Bool(_) => Some(Type::Prim(Prim::Bool)),
         Expr::Unit => Some(Type::Unit),
         Expr::String(parts) => {
+            let mut interpolated = false;
             for (at, part) in parts.iter().enumerate() {
                 if let StringPart::Expr(inner) = part {
+                    interpolated = true;
                     let inner_path = below(
                         path,
                         &[Step::field("parts"), Step::index(at), Step::field("expr")],
@@ -65,7 +69,7 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
                     type_of(ctx, inner, &inner_path);
                 }
             }
-            None
+            Some(string(interpolated))
         }
         Expr::Name(name) => ctx.lookup(name),
         Expr::Path(segments) => match segments.as_slice() {
@@ -186,6 +190,30 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
                 type_of(ctx, value, &field_path);
             }
             None
+        }
+    }
+}
+
+/// The type of a string literal: `&String`, or `String` when it interpolates.
+///
+/// §7 and [decision 0020] fix this from the literal's own text rather than from
+/// its position: a literal whose text is in the source is a shared borrow of a
+/// `String` the program's data holds, so a position that requires `String` is
+/// `E0101` and nothing reads it as bytes to copy; a literal with interpolation
+/// builds its text from values that exist only at run time, so it is construction
+/// and an owned `String`. No position decides either, which is why this is
+/// [`type_of`]'s answer and not [`type_in`]'s.
+///
+/// [decision 0020]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0020-a-string-literal-borrows-a-string.md
+fn string(interpolated: bool) -> Type {
+    let owned = Type::Prim(Prim::String);
+
+    if interpolated {
+        owned
+    } else {
+        Type::Ref {
+            lifetime: None,
+            ty: Box::new(owned),
         }
     }
 }

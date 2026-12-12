@@ -26,7 +26,12 @@
 //! `WARP-E0203 literal-out-of-range`. What fixes one is a position that writes a
 //! type, so it is [`expr::type_in`]'s answer and [`literals`] checks the value
 //! against it; an operand of a binary operator is not such a position until
-//! warp#245 decides whether the other operand is ([`literals`] says why).
+//! warp#245 decides whether the other operand is ([`literals`] says why). A
+//! string literal is the other way round: `&String`, or `String` when it
+//! interpolates ([decision 0020]), is what §7 reads its text as, so no position
+//! decides it and `E0101` reports one where an owned `String` is required.
+//!
+//! [decision 0020]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0020-a-string-literal-borrows-a-string.md
 //!
 //! **What a position does not know is not a diagnostic.** Typing is as complete
 //! as the model is: a field, an index, `.len`, `try`, a struct or error literal,
