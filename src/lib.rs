@@ -27,6 +27,7 @@ pub mod references;
 pub mod rpc;
 pub mod spec;
 pub mod tree;
+pub mod types;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

@@ -666,7 +666,7 @@ pub enum Ty {
     Union(Vec<Ty>),
 }
 
-/// The six primitive types ([types.md] §1).
+/// The six primitive types ([types.md] §2).
 ///
 /// [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
