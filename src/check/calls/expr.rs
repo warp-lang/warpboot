@@ -18,6 +18,8 @@
 //! - a float literal is `F64` and a `Bool` literal is `Bool` (§7 and §2), and
 //!   `()` is the unit type (§2); an integer literal is untyped until a position
 //!   fixes it, which is §7's rule and [`type_in`]'s job, so it is `None` here;
+//! - a string literal is `&String`, or `String` when it interpolates ([decision
+//!   0020]): §7 fixes that from the literal's text, so no position decides it;
 //! - a name is what it is bound to — a parameter, a `let`, a `for` binding, an
 //!   arm's field — or an item of this module: a function's `fn` type (§3) or a
 //!   constant's declared type, through [`super::Index`];
@@ -45,7 +47,7 @@ use crate::tree::{BinaryOp, Expr, Prim, StringPart};
 use crate::types::Type;
 
 use super::walk;
-use super::{Ctx, literals, lower, patterns};
+use super::{Ctx, effects, literals, lower, patterns};
 
 /// The type `value` has, or `None` when this model does not know it.
 ///
@@ -59,8 +61,10 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
         Expr::Bool(_) => Some(Type::Prim(Prim::Bool)),
         Expr::Unit => Some(Type::Unit),
         Expr::String(parts) => {
+            let mut interpolated = false;
             for (at, part) in parts.iter().enumerate() {
                 if let StringPart::Expr(inner) = part {
+                    interpolated = true;
                     let inner_path = below(
                         path,
                         &[Step::field("parts"), Step::index(at), Step::field("expr")],
@@ -68,7 +72,7 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
                     type_of(ctx, inner, &inner_path);
                 }
             }
-            None
+            Some(string(interpolated))
         }
         Expr::Name(name) => ctx.lookup(name),
         Expr::Path(segments) => match segments.as_slice() {
@@ -204,6 +208,30 @@ pub(super) fn type_of(ctx: &mut Ctx, value: &Expr, path: &[Step]) -> Option<Type
     }
 }
 
+/// The type of a string literal: `&String`, or `String` when it interpolates.
+///
+/// §7 and [decision 0020] fix this from the literal's own text rather than from
+/// its position: a literal whose text is in the source is a shared borrow of a
+/// `String` the program's data holds, so a position that requires `String` is
+/// `E0101` and nothing reads it as bytes to copy; a literal with interpolation
+/// builds its text from values that exist only at run time, so it is construction
+/// and an owned `String`. No position decides either, which is why this is
+/// [`type_of`]'s answer and not [`type_in`]'s.
+///
+/// [decision 0020]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0020-a-string-literal-borrows-a-string.md
+fn string(interpolated: bool) -> Type {
+    let owned = Type::Prim(Prim::String);
+
+    if interpolated {
+        owned
+    } else {
+        Type::Ref {
+            lifetime: None,
+            ty: Box::new(owned),
+        }
+    }
+}
+
 /// The type a value has in a position that requires `expected` (§3, §7, §8).
 ///
 /// A position is where the source writes the type the value must have: a `let`
@@ -314,7 +342,13 @@ fn reference(
 }
 
 /// A call: the count first, then each argument, then what the callee returns.
+///
+/// The effects come before any of that: §9's subset rule is about the callee's
+/// signature and not about its types, so a call whose callee this module declares
+/// is judged whether or not the model can type it ([`effects`]).
 fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Type> {
+    effects::check(ctx, callee, path);
+
     let callee_path = below(path, &[Step::field("callee")]);
     let found = type_of(ctx, callee, &callee_path);
     let Some(Type::Fn { params, returns }) = found else {
@@ -326,7 +360,7 @@ fn call(ctx: &mut Ctx, callee: &Expr, args: &[Expr], path: &[Step]) -> Option<Ty
 
     let takes = params.len();
     if takes != args.len() {
-        if let Some(id) = ctx.callee_id(callee) {
+        if let Some((id, _)) = ctx.callee(callee) {
             let id = id.to_owned();
             ctx.argument_count(&id, args.len(), takes, path);
         }

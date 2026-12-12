@@ -1,4 +1,9 @@
-//! Checking a call: its count first, then its types ([types.md] §3, §7).
+//! Checking a call: its effects, its count, then its types ([types.md] §3, §7;
+//! [model.md] §9).
+//!
+//! §9's effect subset comes first and is the one question here that needs no type:
+//! the callee's declared effects must be within the calling item's own, and one
+//! that is not is `WARP-E0132 effect-not-declared` ([`effects`]).
 //!
 //! §3 says a call supplies one argument per parameter, each at that parameter's
 //! type: an argument count that is not the type's is `WARP-E0103
@@ -23,7 +28,12 @@
 //! `WARP-E0203 literal-out-of-range`. What fixes one is a position that writes a
 //! type, so it is [`expr::type_in`]'s answer and [`literals`] checks the value
 //! against it; an operand of a binary operator is not such a position until
-//! warp#245 decides whether the other operand is ([`literals`] says why).
+//! warp#245 decides whether the other operand is ([`literals`] says why). A
+//! string literal is the other way round: `&String`, or `String` when it
+//! interpolates ([decision 0020]), is what §7 reads its text as, so no position
+//! decides it and `E0101` reports one where an owned `String` is required.
+//!
+//! [decision 0020]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0020-a-string-literal-borrows-a-string.md
 //!
 //! **What a position does not know is not a diagnostic.** Typing is as complete
 //! as the model is: a field, an index, `.len`, `try`, a struct or error literal,
@@ -56,6 +66,7 @@
 //! argument, the operand for an operand, the call for a count.
 //!
 //! [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
+//! [model.md]: https://github.com/warp-lang/warp/blob/main/docs/model.md
 //! [diagnostics.md]: https://github.com/warp-lang/warp/blob/main/docs/diagnostics.md
 //! [contract §6]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 //! [identity.md]: https://github.com/warp-lang/warp/blob/main/docs/identity.md
@@ -65,10 +76,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::diagnostic::Diagnostic;
 use crate::package::{Assigned, Module};
 use crate::printer::{self, Printed, Step};
-use crate::tree::{Expr, Fn, Item, Param, Ty, TypeParam};
+use crate::tree::{Effect, Expr, Fn, Item, Param, Ty, TypeParam};
 use crate::types::Type;
 
 mod cast;
+mod effects;
 mod expr;
 mod literals;
 mod lower;
@@ -94,12 +106,15 @@ pub(super) const COUNT_TEMPLATE: &str = "argument-count-mismatch";
 /// One item this module declares, as a call needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Signature {
-    /// A function or primitive: its ID, its parameters in order, and what it
-    /// returns.
+    /// A function or primitive: its ID, its parameters in order, what it
+    /// returns, and the effects it declares ([model.md] §9).
+    ///
+    /// [model.md]: https://github.com/warp-lang/warp/blob/main/docs/model.md
     Function {
         id: String,
         params: Vec<Type>,
         returns: Type,
+        effects: Vec<Effect>,
     },
     /// A constant: the type it declares.
     Value(Type),
@@ -144,6 +159,7 @@ impl Index {
                     &function.type_params,
                     &function.params,
                     &function.returns,
+                    &function.effects,
                 ),
                 Item::Primitive(function) => signature(
                     &path,
@@ -151,6 +167,7 @@ impl Index {
                     &function.type_params,
                     &function.params,
                     &function.returns,
+                    &function.effects,
                 ),
                 Item::Const(value) => Signature::Value(lower::ty(&value.ty, &path, &[])),
                 _ => continue,
@@ -180,6 +197,7 @@ fn signature(
     declared: &[TypeParam],
     params: &[Param],
     returns: &Ty,
+    effects: &[Effect],
 ) -> Signature {
     let names = type_params(declared);
 
@@ -190,6 +208,7 @@ fn signature(
             .map(|param| lower::ty(&param.ty, module, &names))
             .collect(),
         returns: lower::ty(returns, module, &names),
+        effects: effects.to_vec(),
     }
 }
 
@@ -239,6 +258,11 @@ pub(super) struct Ctx<'a> {
     params: Vec<String>,
     /// The type the item returns, which a `return` and the body's value must be.
     returns: Type,
+    /// The effects the item declares, which every call its body makes must be
+    /// within ([model.md] §9).
+    ///
+    /// [model.md]: https://github.com/warp-lang/warp/blob/main/docs/model.md
+    effects: Vec<Effect>,
     /// The names in scope, innermost last: a binding and its type, or `None` when
     /// the binding is in scope and its type is not known.
     scopes: Vec<BTreeMap<String, Option<Type>>>,
@@ -269,6 +293,7 @@ impl<'a> Ctx<'a> {
             id,
             item,
             returns: lower::ty(&function.returns, index.module(), &params),
+            effects: function.effects.clone(),
             params,
             scopes: vec![base],
             diagnostics: Vec::new(),
@@ -304,15 +329,17 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The ID of the item `callee` names, when it names one this module declares.
+    /// The function `callee` names, its ID and the effects it declares, when it
+    /// names one this module declares.
     ///
     /// `E0103` carries the callee as an item ID, in the shape [contract §6] gives
-    /// `callee` for `E0132`, and an ID survives the rename a name does not. A
-    /// callee that is a binding — a local of `fn` type — names no item, so a count
-    /// mismatch through one has nothing to carry and is not reported.
+    /// `callee` for `E0132`, and an ID survives the rename a name does; `E0132`
+    /// reads the same function's declared effects. A callee that is a binding —
+    /// a local of `fn` type — names no item, so neither code has anything to
+    /// carry through one and neither is reported.
     ///
     /// [contract §6]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
-    fn callee_id(&self, callee: &Expr) -> Option<&str> {
+    fn callee<'b>(&'b self, callee: &Expr) -> Option<(&'b str, &'b [Effect])> {
         let name = match callee {
             Expr::Name(name) => name.as_str(),
             Expr::Path(segments) if segments.len() == 1 => segments[0].as_str(),
@@ -324,7 +351,9 @@ impl<'a> Ctx<'a> {
         }
 
         match self.index.items.get(name) {
-            Some(Signature::Function { id, .. }) => Some(id),
+            Some(Signature::Function { id, effects, .. }) => {
+                Some((id.as_str(), effects.as_slice()))
+            }
             _ => None,
         }
     }
