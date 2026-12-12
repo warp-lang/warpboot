@@ -8,12 +8,12 @@ use super::indent;
 use super::literals::{bool_text, float_text, int_text};
 use super::patterns::pattern_text;
 use super::remarks::remark_on_last_line;
+use super::spans::parenthesized;
 use super::statements::block;
 use super::strings::string_literal;
 use super::types::ty_nested;
+use super::{Printed, Step};
 use crate::tree::{Arm, BinaryOp, Block, Expr};
-
-// --- expressions -------------------------------------------------------------
 
 /// The precedence of each row of §5's table; a higher number binds tighter.
 mod prec {
@@ -35,71 +35,93 @@ mod prec {
 }
 
 /// An expression, parenthesized when its own row binds looser than its parent's.
-pub(super) fn expr(value: &Expr, level: usize) -> String {
+pub(super) fn expr(value: &Expr, level: usize) -> Printed {
     expr_at(value, level, 0)
 }
 
-fn expr_at(value: &Expr, level: usize, parent: u8) -> String {
+fn expr_at(value: &Expr, level: usize, parent: u8) -> Printed {
     let own = precedence(value);
     let text = inline_or_block(value, level);
     if own < parent {
-        return format!("({text})");
+        return parenthesized(text);
     }
-    text
+    text.mark()
 }
 
-fn inline_or_block(value: &Expr, level: usize) -> String {
+fn inline_or_block(value: &Expr, level: usize) -> Printed {
+    let mut text = Printed::new();
     match value {
-        Expr::Int(number) => int_text(*number),
-        Expr::Float(number) => float_text(*number),
-        Expr::String(parts) => string_literal(parts),
-        Expr::Bool(value) => bool_text(*value),
-        Expr::Name(name) => name.clone(),
-        Expr::Path(segments) => segments.join("::"),
+        Expr::Int(number) => text.write(&int_text(*number)),
+        Expr::Float(number) => text.write(&float_text(*number)),
+        Expr::String(parts) => text = string_literal(parts),
+        Expr::Bool(value) => text.write(&bool_text(*value)),
+        Expr::Name(name) => text.write(name),
+        Expr::Path(segments) => text.write(&segments.join("::")),
         Expr::Call {
             callee,
             type_args,
             args,
         } => {
-            let mut text = expr_at(callee, level, prec::POSTFIX);
+            text.field("callee", expr_at(callee, level, prec::POSTFIX));
             if !type_args.is_empty() {
-                let type_args: Vec<String> = type_args.iter().map(ty_nested).collect();
-                text.push_str("::<");
-                text.push_str(&type_args.join(", "));
-                text.push('>');
+                text.write("::<");
+                text.list("type_args", type_args, ty_nested);
+                text.write(">");
             }
-            text.push('(');
-            text.push_str(&arguments(args, level));
-            text.push(')');
-            text
+            text.write("(");
+            text.list("args", args, |argument| expr(argument, level));
+            text.write(")");
         }
-        Expr::Index { base, index } => format!(
-            "{}[{}]",
-            expr_at(base, level, prec::POSTFIX),
-            expr(index, level)
-        ),
+        Expr::Index { base, index } => {
+            text.field("base", expr_at(base, level, prec::POSTFIX));
+            text.write("[");
+            text.field("index", expr(index, level));
+            text.write("]");
+        }
         Expr::Field { base, name } => {
-            format!("{}.{}", expr_at(base, level, prec::POSTFIX), name)
+            text.field("base", expr_at(base, level, prec::POSTFIX));
+            text.write(".");
+            text.write(name);
         }
         Expr::TupleIndex { base, index } => {
-            format!("{}.{}", expr_at(base, level, prec::POSTFIX), index)
+            text.field("base", expr_at(base, level, prec::POSTFIX));
+            text.write(".");
+            text.write(&index.to_string());
         }
-        Expr::Try(inner) => format!("try {}", expr_at(inner, level, prec::TRY)),
-        Expr::Not(inner) => format!("!{}", expr_at(inner, level, prec::UNARY)),
-        Expr::Neg(inner) => format!("-{}", expr_at(inner, level, prec::UNARY)),
-        Expr::Borrow(inner) => format!("&{}", expr_at(inner, level, prec::UNARY)),
-        Expr::BorrowMut(inner) => format!("&mut {}", expr_at(inner, level, prec::UNARY)),
-        Expr::Deref(inner) => format!("*{}", expr_at(inner, level, prec::UNARY)),
-        Expr::And(left, right) => format!(
-            "{} && {}",
-            expr_at(left, level, prec::AND),
-            expr_at(right, level, prec::AND + 1)
-        ),
-        Expr::Or(left, right) => format!(
-            "{} || {}",
-            expr_at(left, level, prec::OR),
-            expr_at(right, level, prec::OR + 1)
-        ),
+        Expr::Try(inner) => {
+            text.write("try ");
+            text.field("value", expr_at(inner, level, prec::TRY));
+        }
+        Expr::Not(inner) => {
+            text.write("!");
+            text.field("value", expr_at(inner, level, prec::UNARY));
+        }
+        Expr::Neg(inner) => {
+            text.write("-");
+            text.field("value", expr_at(inner, level, prec::UNARY));
+        }
+        Expr::Borrow(inner) => {
+            text.write("&");
+            text.field("value", expr_at(inner, level, prec::UNARY));
+        }
+        Expr::BorrowMut(inner) => {
+            text.write("&mut ");
+            text.field("value", expr_at(inner, level, prec::UNARY));
+        }
+        Expr::Deref(inner) => {
+            text.write("*");
+            text.field("value", expr_at(inner, level, prec::UNARY));
+        }
+        Expr::And(left, right) => {
+            text.field("left", expr_at(left, level, prec::AND));
+            text.write(" && ");
+            text.field("right", expr_at(right, level, prec::AND + 1));
+        }
+        Expr::Or(left, right) => {
+            text.field("left", expr_at(left, level, prec::OR));
+            text.write(" || ");
+            text.field("right", expr_at(right, level, prec::OR + 1));
+        }
         Expr::Binary { op, left, right } => {
             let own = operator_precedence(*op);
             let (left_parent, right_parent) = if is_associative(*op) {
@@ -107,25 +129,28 @@ fn inline_or_block(value: &Expr, level: usize) -> String {
             } else {
                 (own + 1, own + 1)
             };
-            format!(
-                "{} {} {}",
-                expr_at(left, level, left_parent),
-                operator(*op),
-                expr_at(right, level, right_parent)
-            )
+            text.field("left", expr_at(left, level, left_parent));
+            text.write(" ");
+            text.write(operator(*op));
+            text.write(" ");
+            text.field("right", expr_at(right, level, right_parent));
         }
-        Expr::Cast { value, ty: target } => format!(
-            "{} as {}",
-            expr_at(value, level, prec::CAST),
-            ty_nested(target)
-        ),
-        Expr::Block(block) => block_text(block, level),
+        Expr::Cast { value, ty: target } => {
+            text.field("value", expr_at(value, level, prec::CAST));
+            text.write(" as ");
+            text.field("ty", ty_nested(target));
+        }
+        Expr::Block(value) => text.field("block", block_text(value, level)),
         Expr::If {
             condition,
             then,
             otherwise,
         } => {
-            let mut text = format!("if {} {}", expr(condition, level), block(then, level));
+            text.write("if ");
+            text.field("condition", expr(condition, level));
+            text.write(" ");
+            text.field("then", block(then, level));
+            let mut prefix: Vec<Step> = Vec::new();
             let mut tail: Option<&Expr> = otherwise.as_deref();
             while let Some(inner) = tail {
                 match inner {
@@ -134,104 +159,124 @@ fn inline_or_block(value: &Expr, level: usize) -> String {
                         then,
                         otherwise,
                     } => {
-                        text.push_str(&format!(
-                            " else if {} {}",
-                            expr(condition, level),
-                            block(then, level)
-                        ));
+                        prefix.push(Step::field("otherwise"));
+                        text.write(" else if ");
+                        text.at(&path(&prefix, "condition"), expr(condition, level));
+                        text.write(" ");
+                        text.at(&path(&prefix, "then"), block(then, level));
                         tail = otherwise.as_deref();
                     }
                     other => {
-                        text.push_str(" else ");
-                        text.push_str(&block_text_of(other, level));
+                        let value = block_text_of(other, level);
+                        text.write(" else ");
+                        text.at(&path(&prefix, "otherwise"), value);
                         tail = None;
                     }
                 }
             }
-            text
         }
         Expr::While { condition, body } => {
-            format!("while {} {}", expr(condition, level), block(body, level))
+            text.write("while ");
+            text.field("condition", expr(condition, level));
+            text.write(" ");
+            text.field("body", block(body, level));
         }
         Expr::For {
             pattern,
             iterable,
             body,
-        } => format!(
-            "for {} in {} {}",
-            pattern_text(pattern),
-            expr(iterable, level),
-            block(body, level)
-        ),
+        } => {
+            text.write("for ");
+            text.field("pattern", pattern_text(pattern));
+            text.write(" in ");
+            text.field("iterable", expr(iterable, level));
+            text.write(" ");
+            text.field("body", block(body, level));
+        }
         Expr::Match { scrutinee, arms } => {
-            let mut text = format!("match {} {{\n", expr(scrutinee, level));
-            for arm in arms {
-                text.push_str(&arm_text(arm, level + 1));
-                text.push('\n');
+            text.write("match ");
+            text.field("scrutinee", expr(scrutinee, level));
+            text.write(" {\n");
+            for (at, arm) in arms.iter().enumerate() {
+                text.at(
+                    &[Step::field("arms"), Step::index(at)],
+                    arm_text(arm, level + 1),
+                );
+                text.write("\n");
             }
-            text.push_str(&indent(level));
-            text.push('}');
-            text
+            text.write(&indent(level));
+            text.write("}");
         }
         Expr::StructLit { name, fields } => {
-            let init: Vec<String> = fields
-                .iter()
-                .map(|(name, value)| format!("{}: {}", name, expr(value, level)))
-                .collect();
-            format!("{} {{ {} }}", name, init.join(", "))
+            text.write(name);
+            text.write(" { ");
+            text.list("fields", fields, |(field, value)| {
+                initial_text(field, value, level)
+            });
+            text.write(" }");
         }
         Expr::ErrorLit { name, fields } => {
-            if fields.is_empty() {
-                format!("error {}", name)
-            } else {
-                let init: Vec<String> = fields
-                    .iter()
-                    .map(|(name, value)| format!("{}: {}", name, expr(value, level)))
-                    .collect();
-                format!("error {} {{ {} }}", name, init.join(", "))
+            text.write("error ");
+            text.write(name);
+            if !fields.is_empty() {
+                text.write(" { ");
+                text.list("fields", fields, |(field, value)| {
+                    initial_text(field, value, level)
+                });
+                text.write(" }");
             }
         }
         Expr::Tuple(items) => {
-            let items: Vec<String> = items.iter().map(|item| expr(item, level)).collect();
+            text.write("(");
+            text.list("items", items, |item| expr(item, level));
             if items.len() == 1 {
-                format!("({},)", items[0])
-            } else {
-                format!("({})", items.join(", "))
+                text.write(",");
             }
+            text.write(")");
         }
-        Expr::Unit => "()".to_owned(),
+        Expr::Unit => text.write("()"),
     }
+    text
 }
 
-fn block_text_of(value: &Expr, level: usize) -> String {
+/// A field's name and the expression it is set to, one initializer of a struct
+/// or error literal.
+fn initial_text(field: &str, value: &Expr, level: usize) -> Printed {
+    let mut text = Printed::new();
+    text.write(field);
+    text.write(": ");
+    text.field("value", expr(value, level));
+    text.mark()
+}
+
+fn path(prefix: &[Step], field: &'static str) -> Vec<Step> {
+    let mut path = prefix.to_vec();
+    path.push(Step::field(field));
+    path
+}
+
+fn block_text_of(value: &Expr, level: usize) -> Printed {
     match value {
-        Expr::Block(block) => block_text(block, level),
-        other => inline_or_block(other, level),
+        Expr::Block(block) => {
+            let mut text = Printed::new();
+            text.field("block", block_text(block, level));
+            text.mark()
+        }
+        other => inline_or_block(other, level).mark(),
     }
 }
 
-fn block_text(value: &Block, level: usize) -> String {
+fn block_text(value: &Block, level: usize) -> Printed {
     block(value, level)
 }
 
-fn arguments(args: &[Expr], level: usize) -> String {
-    args.iter()
-        .map(|argument| expr(argument, level))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn arm_text(arm: &Arm, level: usize) -> String {
-    let text = format!(
-        "{}{} => {}",
-        indent(level),
-        pattern_text(&arm.pattern),
-        match &arm.value {
-            Expr::Block(block) => block_text(block, level),
-            other => expr(other, level),
-        }
-    );
-    remark_on_last_line(&text, &arm.remark)
+fn arm_text(arm: &Arm, level: usize) -> Printed {
+    let mut text = Printed::new();
+    text.write(&indent(level));
+    text.field("pattern", pattern_text(&arm.pattern));
+    text.write(" => ");
+    text.field("value", block_text_of(&arm.value, level));
+    remark_on_last_line(text, &arm.remark).mark()
 }
 
 fn precedence(value: &Expr) -> u8 {

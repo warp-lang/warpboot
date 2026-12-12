@@ -3,24 +3,24 @@
 //!
 //! [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
 
+use super::Printed;
+
 /// The remark at the end of a text's first line (§8 rule 6).
-pub(super) fn remark_on_first_line(text: &str, remark: &Option<String>) -> String {
+pub(super) fn remark_on_first_line(mut text: Printed, remark: &Option<String>) -> Printed {
     let Some(remark) = remark else {
-        return text.to_owned();
+        return text;
     };
-    match text.find('\n') {
-        Some(at) => format!("{} // {}{}", &text[..at], remark, &text[at..]),
-        None => format!("{text} // {remark}"),
-    }
+    let at = text.text().find('\n').unwrap_or(text.text().len());
+    text.insert(at, &format!(" // {remark}"));
+    text
 }
 
 /// The remark at the end of a text's last line.
-pub(super) fn remark_on_last_line(text: &str, remark: &Option<String>) -> String {
+pub(super) fn remark_on_last_line(mut text: Printed, remark: &Option<String>) -> Printed {
     let Some(remark) = remark else {
-        return text.to_owned();
+        return text;
     };
-    match text.rfind('\n') {
-        Some(at) => format!("{} // {}{}", &text[..at], remark, &text[at..]),
-        None => format!("{text} // {remark}"),
-    }
+    let at = text.text().rfind('\n').unwrap_or(text.text().len());
+    text.insert(at, &format!(" // {remark}"));
+    text
 }

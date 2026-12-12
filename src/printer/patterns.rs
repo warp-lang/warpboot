@@ -3,38 +3,52 @@
 //!
 //! [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
 
+use super::Printed;
 use super::literals::lit_text;
 use crate::tree::Pattern;
 
-pub(super) fn pattern_text(pattern: &Pattern) -> String {
+pub(super) fn pattern_text(pattern: &Pattern) -> Printed {
+    let mut text = Printed::new();
     match pattern {
-        Pattern::Wild => "_".to_owned(),
-        Pattern::Lit(literal) => lit_text(literal),
-        Pattern::Bind(name) => name.clone(),
+        Pattern::Wild => text.write("_"),
+        Pattern::Lit(literal) => text.field("value", lit_text(literal)),
+        Pattern::Bind(name) => text.write(name),
         Pattern::Variant { path, fields } => {
-            let text = path.join("::");
-            match fields {
-                None => text,
-                Some(fields) => {
-                    let fields: Vec<String> = fields
-                        .iter()
-                        .map(|(field, pattern)| match pattern {
-                            Some(Pattern::Bind(bound)) if bound == field => bound.clone(),
-                            Some(pattern) => format!("{}: {}", field, pattern_text(pattern)),
-                            None => field.clone(),
-                        })
-                        .collect();
-                    format!("{} {{ {} }}", text, fields.join(", "))
-                }
+            text.write(&path.join("::"));
+            if let Some(fields) = fields {
+                text.write(" { ");
+                text.list("fields", fields, |(field, pattern)| {
+                    case_field(field, pattern)
+                });
+                text.write(" }");
             }
         }
         Pattern::Tuple(patterns) => {
-            let patterns: Vec<String> = patterns.iter().map(pattern_text).collect();
+            text.write("(");
+            text.list("items", patterns, pattern_text);
             if patterns.len() == 1 {
-                format!("({},)", patterns[0])
-            } else {
-                format!("({})", patterns.join(", "))
+                text.write(",");
             }
+            text.write(")");
         }
     }
+    text.mark()
+}
+
+/// One field of a case pattern: the field's name and the pattern it binds, or the
+/// binding alone when the two are the same name.
+fn case_field(field: &str, pattern: &Option<Pattern>) -> Printed {
+    let mut text = Printed::new();
+    match pattern {
+        Some(binding @ Pattern::Bind(bound)) if bound == field => {
+            text.field("pattern", pattern_text(binding));
+        }
+        Some(pattern) => {
+            text.write(field);
+            text.write(": ");
+            text.field("pattern", pattern_text(pattern));
+        }
+        None => text.write(field),
+    }
+    text.mark()
 }

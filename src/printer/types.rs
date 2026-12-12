@@ -3,64 +3,80 @@
 //!
 //! [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
 
+use super::spans::parenthesized;
+use super::{Printed, Step};
 use crate::tree::Ty;
 
-/// A type in a position where a `fn` type's return would swallow what follows.
-pub(super) fn ty_nested(value: &Ty) -> String {
+pub(super) fn ty(value: &Ty) -> Printed {
+    let mut text = Printed::new();
     match value {
-        Ty::Fn { .. } | Ty::Union(_) => format!("({})", ty(value)),
-        other => ty(other),
-    }
-}
-
-pub(super) fn ty(value: &Ty) -> String {
-    match value {
-        Ty::Prim(prim) => prim.name().to_owned(),
+        Ty::Prim(prim) => text.write(prim.name()),
         Ty::Named { path, args } => {
-            let mut text = path.join("::");
+            text.write(&path.join("::"));
             if !args.is_empty() {
-                let args: Vec<String> = args.iter().map(ty_nested).collect();
-                text.push('<');
-                text.push_str(&args.join(", "));
-                text.push('>');
+                text.write("<");
+                text.list("args", args, ty_nested);
+                text.write(">");
             }
-            text
         }
         Ty::Ref {
             lifetime,
             ty: inner,
         } => {
-            format!("&{}{}", lifetime_text(lifetime), ty_nested(inner))
+            text.write("&");
+            text.write(&lifetime_text(lifetime));
+            text.field("ty", ty_nested(inner));
         }
         Ty::RefMut {
             lifetime,
             ty: inner,
         } => {
-            format!("&{}mut {}", lifetime_text(lifetime), ty_nested(inner))
+            text.write("&");
+            text.write(&lifetime_text(lifetime));
+            text.write("mut ");
+            text.field("ty", ty_nested(inner));
         }
         Ty::Tuple(items) => {
-            let items: Vec<String> = items.iter().map(ty_nested).collect();
+            text.write("(");
+            text.list("items", items, ty_nested);
             if items.len() == 1 {
-                format!("({},)", items[0])
-            } else {
-                format!("({})", items.join(", "))
+                text.write(",");
             }
+            text.write(")");
         }
-        Ty::Unit => "()".to_owned(),
+        Ty::Unit => text.write("()"),
         Ty::Fn { params, returns } => {
-            let params: Vec<String> = params.iter().map(ty).collect();
-            format!("fn({}) -> {}", params.join(", "), ty(returns))
+            text.write("fn(");
+            text.list("params", params, ty);
+            text.write(") -> ");
+            text.field("returns", ty(returns));
         }
         Ty::Union(arms) => {
-            let arms: Vec<String> = arms
-                .iter()
-                .map(|arm| match arm {
-                    Ty::Fn { .. } => format!("({})", ty(arm)),
-                    other => ty(other),
-                })
-                .collect();
-            arms.join(" | ")
+            for (at, arm) in arms.iter().enumerate() {
+                if at > 0 {
+                    text.write(" | ");
+                }
+                text.at(&[Step::field("arms"), Step::index(at)], union_arm(arm));
+            }
         }
+    }
+    text.mark()
+}
+
+/// A type in a position where a `fn` type's return would swallow what follows.
+pub(super) fn ty_nested(value: &Ty) -> Printed {
+    match value {
+        Ty::Fn { .. } | Ty::Union(_) => parenthesized(ty(value)),
+        other => ty(other),
+    }
+}
+
+/// An arm of a union: a `fn` type is parenthesized so its return does not reach
+/// into the next arm.
+fn union_arm(value: &Ty) -> Printed {
+    match value {
+        Ty::Fn { .. } => parenthesized(ty(value)),
+        other => ty(other),
     }
 }
 
