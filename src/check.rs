@@ -6,11 +6,12 @@
 //! on. Reading a package already gives every item its ID ([`package`]), so the
 //! answer is built from that reading rather than from a walk over files.
 //!
-//! Every diagnostic this compiler emits today is file-spanned, so a diagnostic
-//! carries no item to filter `only` by. `only` therefore narrows `checked` and the
-//! items `incomplete` names; it cannot narrow a span that names a file, and the
-//! answer reports those rather than hide them ([toolchain-api.md] §6 says `item`
-//! is present exactly when the span is an item's).
+//! `only` narrows a check to the items it names: an item diagnostic answers
+//! exactly the items asked about, and its span carries the item it is about
+//! ([toolchain-api.md] §6 says `item` is present exactly when the span is an
+//! item's). A diagnostic about a file carries no item to filter by, so it is
+//! reported whatever `only` says rather than hidden; `checked` and `incomplete`
+//! narrow as §5 says they do.
 //!
 //! [toolchain-api.md]: https://github.com/warp-lang/warp/blob/main/docs/toolchain-api.md
 //! [`package`]: crate::package
@@ -24,6 +25,8 @@ use crate::contract;
 use crate::diagnostic::Diagnostic;
 use crate::package::{Package, read_location};
 use crate::records::Disagreement;
+
+mod calls;
 
 /// Every item was checked and none has a diagnostic.
 pub const OK: &str = "ok";
@@ -227,6 +230,7 @@ pub fn run(request: &Request) -> Answer {
         }
     }
 
+    let only: BTreeSet<&str> = request.only.iter().map(String::as_str).collect();
     let mut items: Vec<String> = Vec::new();
     for package in &packages {
         for disagreement in package.problems() {
@@ -239,14 +243,20 @@ pub fn run(request: &Request) -> Answer {
 
         for module in package.modules() {
             diagnostics.extend(module.problems.iter().cloned().map(Found::File));
-            items.extend(module.items.iter().map(|assigned| assigned.id.clone()));
+            let index = calls::Index::of(module);
+
+            for assigned in &module.items {
+                items.push(assigned.id.clone());
+                if only.is_empty() || only.contains(assigned.id.as_str()) {
+                    diagnostics.extend(calls::check(&index, assigned).into_iter().map(Found::File));
+                }
+            }
         }
     }
 
-    let checked = if request.only.is_empty() {
+    let checked = if only.is_empty() {
         items.len()
     } else {
-        let only: BTreeSet<&str> = request.only.iter().map(String::as_str).collect();
         let checked = items.iter().filter(|id| only.contains(id.as_str())).count();
 
         if incomplete.is_empty() {
