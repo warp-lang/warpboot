@@ -6,225 +6,260 @@
 
 use super::expressions::expr;
 use super::indent;
-use super::remarks::{remark_on_first_line, remark_on_last_line};
+use super::remarks::remark_on_first_line;
 use super::statements::block;
-use super::strings::string_literal;
+use super::strings::text_literal;
 use super::types::ty;
-use crate::tree::{Effect, Field, Item, Param, StringPart, TypeParam, Variant};
+use super::{Printed, Step};
+use crate::tree::{Effect, Field, Item, Param, TypeParam, Variant};
 
-/// Prints one item, and the examples bound to it, with no trailing blank line.
-pub fn item_text(out: &mut String, item: &Item) {
+/// Writes one item and the examples bound to it.
+pub(super) fn item(out: &mut Printed, item: &Item) {
     for line in item.doc() {
-        out.push_str("//");
+        out.write("//");
         if !line.is_empty() {
-            out.push(' ');
-            out.push_str(line);
+            out.write(" ");
+            out.write(line);
         }
-        out.push('\n');
+        out.write("\n");
     }
 
-    match item {
+    let text = match item {
         Item::Fn(function) => {
-            let mut head = String::new();
+            let mut text = Printed::new();
             if function.public {
-                head.push_str("pub ");
+                text.write("pub ");
             }
-            head.push_str("fn ");
-            head.push_str(&function.name);
-            head.push_str(&type_params(&function.type_params));
-            head.push('(');
-            head.push_str(&params(&function.params));
-            head.push_str(") -> ");
-            head.push_str(&ty(&function.returns));
-            head.push_str(&effect_clause(&function.effects));
+            text.write("fn ");
+            text.write(&function.name);
+            type_params(&mut text, &function.type_params);
+            text.write("(");
+            params(&mut text, &function.params);
+            text.write(") -> ");
+            text.field("returns", ty(&function.returns));
+            effect_clause(&mut text, &function.effects);
             if let Some(condition) = &function.requires {
-                head.push_str(" requires ");
-                head.push_str(&expr(condition, 0));
+                text.write(" requires ");
+                text.field("requires", expr(condition, 0));
             }
             if let Some(condition) = &function.ensures {
-                head.push_str(" ensures ");
-                head.push_str(&expr(condition, 0));
+                text.write(" ensures ");
+                text.field("ensures", expr(condition, 0));
             }
-            let text = format!("{head} {}", block(&function.body, 0));
-            out.push_str(&remark_on_first_line(&text, &function.remark));
-            out.push('\n');
+            text.write(" ");
+            text.field("body", block(&function.body, 0));
+            let mut text = remark_on_first_line(text, &function.remark);
+            text.write("\n");
+            text
         }
         Item::Primitive(function) => {
+            let mut text = Printed::new();
             if function.public {
-                out.push_str("pub ");
+                text.write("pub ");
             }
-            out.push_str("primitive fn ");
-            out.push_str(&function.name);
-            out.push_str(&type_params(&function.type_params));
-            out.push('(');
-            out.push_str(&params(&function.params));
-            out.push_str(") -> ");
-            out.push_str(&ty(&function.returns));
-            out.push_str(&effect_clause(&function.effects));
+            text.write("primitive fn ");
+            text.write(&function.name);
+            type_params(&mut text, &function.type_params);
+            text.write("(");
+            params(&mut text, &function.params);
+            text.write(") -> ");
+            text.field("returns", ty(&function.returns));
+            effect_clause(&mut text, &function.effects);
             if let Some(remark) = &function.remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
+            text.write("\n");
+            text
         }
-        Item::Type(item) => {
-            if item.public {
-                out.push_str("pub ");
+        Item::Type(value) => {
+            let mut text = Printed::new();
+            if value.public {
+                text.write("pub ");
             }
-            out.push_str("type ");
-            out.push_str(&item.name);
-            out.push_str(&type_params(&item.type_params));
-            out.push_str(" {");
-            if let Some(remark) = &item.remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            text.write("type ");
+            text.write(&value.name);
+            type_params(&mut text, &value.type_params);
+            text.write(" {");
+            if let Some(remark) = &value.remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
-            for field in &item.fields {
-                out.push_str(&indent(1));
-                out.push_str(&field_text(field));
-                out.push('\n');
+            text.write("\n");
+            for (at, field) in value.fields.iter().enumerate() {
+                text.write(&indent(1));
+                text.at(&[Step::field("fields"), Step::index(at)], field_text(field));
+                text.write("\n");
             }
-            for variant in &item.variants {
-                out.push_str(&indent(1));
-                out.push_str(&remark_on_first_line(
-                    &variant_text(variant),
-                    &variant.remark,
-                ));
-                out.push('\n');
+            for (at, variant) in value.variants.iter().enumerate() {
+                text.write(&indent(1));
+                text.at(
+                    &[Step::field("variants"), Step::index(at)],
+                    variant_text(variant),
+                );
+                text.write("\n");
             }
-            out.push('}');
-            if let Some(remark) = &item.close_remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            text.write("}");
+            if let Some(remark) = &value.close_remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
+            text.write("\n");
+            text
         }
-        Item::Error(item) => {
-            if item.public {
-                out.push_str("pub ");
+        Item::Error(value) => {
+            let mut text = Printed::new();
+            if value.public {
+                text.write("pub ");
             }
-            out.push_str("error ");
-            out.push_str(&item.name);
-            if item.fields.is_empty() {
-                if let Some(remark) = &item.remark {
-                    out.push_str(" // ");
-                    out.push_str(remark);
+            text.write("error ");
+            text.write(&value.name);
+            if value.fields.is_empty() {
+                if let Some(remark) = &value.remark {
+                    text.write(" // ");
+                    text.write(remark);
                 }
-                out.push('\n');
+                text.write("\n");
             } else {
-                if let Some(remark) = &item.remark {
-                    out.push_str(" // ");
-                    out.push_str(remark);
+                if let Some(remark) = &value.remark {
+                    text.write(" // ");
+                    text.write(remark);
                 }
-                out.push_str(" {\n");
-                for field in &item.fields {
-                    out.push_str(&indent(1));
-                    out.push_str(&field_text(field));
-                    out.push('\n');
+                text.write(" {\n");
+                for (at, field) in value.fields.iter().enumerate() {
+                    text.write(&indent(1));
+                    text.at(&[Step::field("fields"), Step::index(at)], field_text(field));
+                    text.write("\n");
                 }
-                out.push_str("}\n");
+                text.write("}\n");
             }
+            text
         }
-        Item::Const(item) => {
-            if item.public {
-                out.push_str("pub ");
+        Item::Const(value) => {
+            let mut text = Printed::new();
+            if value.public {
+                text.write("pub ");
             }
-            out.push_str("const ");
-            out.push_str(&item.name);
-            out.push_str(": ");
-            out.push_str(&ty(&item.ty));
-            out.push_str(" = ");
-            out.push_str(&expr(&item.value, 0));
-            if let Some(remark) = &item.remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            text.write("const ");
+            text.write(&value.name);
+            text.write(": ");
+            text.field("ty", ty(&value.ty));
+            text.write(" = ");
+            text.field("value", expr(&value.value, 0));
+            if let Some(remark) = &value.remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
+            text.write("\n");
+            text
         }
-        Item::Instruction(item) => {
-            out.push_str("instruction ");
-            out.push_str(&item.name);
-            if !item.items.is_empty() {
-                out.push_str(" for [");
-                out.push_str(&item.items.join(", "));
-                out.push(']');
+        Item::Instruction(value) => {
+            let mut text = Printed::new();
+            text.write("instruction ");
+            text.write(&value.name);
+            if !value.items.is_empty() {
+                text.write(" for [");
+                text.write(&value.items.join(", "));
+                text.write("]");
             }
-            if let Some(remark) = &item.remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            if let Some(remark) = &value.remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push_str(" {\n");
-            out.push_str(&indent(1));
-            out.push_str(&string_literal(&[StringPart::Text(item.text.clone())]));
-            out.push('\n');
-            out.push('}');
-            if let Some(remark) = &item.close_remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            text.write(" {\n");
+            text.write(&indent(1));
+            text.at(&[], text_literal(&value.text));
+            text.write("\n");
+            text.write("}");
+            if let Some(remark) = &value.close_remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
+            text.write("\n");
+            text
         }
-        Item::Skill(item) => {
-            out.push_str("skill ");
-            out.push_str(&item.name);
-            out.push_str(" for [");
-            out.push_str(&item.items.join(", "));
-            out.push(']');
-            if let Some(remark) = &item.remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+        Item::Skill(value) => {
+            let mut text = Printed::new();
+            text.write("skill ");
+            text.write(&value.name);
+            text.write(" for [");
+            text.write(&value.items.join(", "));
+            text.write("]");
+            if let Some(remark) = &value.remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push_str(" {\n");
-            out.push_str(&indent(1));
-            out.push_str(&string_literal(&[StringPart::Text(item.text.clone())]));
-            out.push('\n');
-            out.push('}');
-            if let Some(remark) = &item.close_remark {
-                out.push_str(" // ");
-                out.push_str(remark);
+            text.write(" {\n");
+            text.write(&indent(1));
+            text.at(&[], text_literal(&value.text));
+            text.write("\n");
+            text.write("}");
+            if let Some(remark) = &value.close_remark {
+                text.write(" // ");
+                text.write(remark);
             }
-            out.push('\n');
+            text.write("\n");
+            text
         }
-    }
+    };
 
-    for example in item.examples() {
-        let text = format!(
-            "example {} {}",
-            string_literal(&[StringPart::Text(example.name.clone())]),
-            block(&example.body, 0)
-        );
-        out.push('\n');
-        out.push_str(&remark_on_first_line(&text, &example.remark));
-        out.push('\n');
+    out.at(&[], text);
+
+    for (at, example) in item.examples().iter().enumerate() {
+        let mut text = Printed::new();
+        text.write("example ");
+        text.at(&[], text_literal(&example.name));
+        text.write(" ");
+        text.field("body", block(&example.body, 0));
+        let text = remark_on_first_line(text, &example.remark).mark();
+        out.write("\n");
+        out.at(&[Step::field("examples"), Step::index(at)], text);
+        out.write("\n");
     }
 }
 
-pub(super) fn type_params(params: &[TypeParam]) -> String {
+fn type_params(out: &mut Printed, params: &[TypeParam]) {
     if params.is_empty() {
-        return String::new();
+        return;
     }
-    let names: Vec<String> = params
-        .iter()
-        .map(|param| match param {
-            TypeParam::Lifetime(name) => name.clone(),
-            TypeParam::Type(name) => name.clone(),
-        })
-        .collect();
-    format!("<{}>", names.join(", "))
+    out.write("<");
+    for (at, param) in params.iter().enumerate() {
+        if at > 0 {
+            out.write(", ");
+        }
+        let name = match param {
+            TypeParam::Lifetime(name) => name,
+            TypeParam::Type(name) => name,
+        };
+        out.at(
+            &[Step::field("type_params"), Step::index(at)],
+            Printed::of(name).mark(),
+        );
+    }
+    out.write(">");
 }
 
-pub(super) fn params(params: &[Param]) -> String {
-    params
-        .iter()
-        .map(|param| format!("{}: {}", param.name, ty(&param.ty)))
-        .collect::<Vec<_>>()
-        .join(", ")
+fn params(out: &mut Printed, params: &[Param]) {
+    for (at, param) in params.iter().enumerate() {
+        if at > 0 {
+            out.write(", ");
+        }
+        let node = printed_param(param);
+        out.at(&[Step::field("params"), Step::index(at)], node);
+    }
 }
 
-pub(super) fn effect_clause(effects: &[Effect]) -> String {
+fn printed_param(param: &Param) -> Printed {
+    let mut text = Printed::new();
+    text.write(&param.name);
+    text.write(": ");
+    text.field("ty", ty(&param.ty));
+    text.mark()
+}
+
+fn effect_clause(out: &mut Printed, effects: &[Effect]) {
     if effects.is_empty() {
-        return String::new();
+        return;
     }
     let names: Vec<&str> = effects
         .iter()
@@ -234,24 +269,29 @@ pub(super) fn effect_clause(effects: &[Effect]) -> String {
             Effect::Rand => "rand",
         })
         .collect();
-    format!(" effect {{{}}}", names.join(", "))
+    out.write(&format!(" effect {{{}}}", names.join(", ")));
 }
 
-pub(super) fn field_text(field: &Field) -> String {
-    let text = format!("{}: {}", field.name, ty(&field.ty));
-    remark_on_last_line(&text, &field.remark)
+fn field_text(field: &Field) -> Printed {
+    let mut text = Printed::new();
+    text.write(&field.name);
+    text.write(": ");
+    text.field("ty", ty(&field.ty));
+    super::remarks::remark_on_last_line(text, &field.remark).mark()
 }
 
-pub(super) fn variant_text(variant: &Variant) -> String {
-    if variant.fields.is_empty() {
-        return variant.name.clone();
+fn variant_text(variant: &Variant) -> Printed {
+    let mut text = Printed::new();
+    text.write(&variant.name);
+    if !variant.fields.is_empty() {
+        text.write(" {\n");
+        for (at, field) in variant.fields.iter().enumerate() {
+            text.write(&indent(2));
+            text.at(&[Step::field("fields"), Step::index(at)], field_text(field));
+            text.write("\n");
+        }
+        text.write(&indent(1));
+        text.write("}");
     }
-    let fields: Vec<String> = variant.fields.iter().map(field_text).collect();
-    format!(
-        "{} {{\n{}{}\n{}}}",
-        variant.name,
-        indent(2),
-        fields.join(&format!("\n{}", indent(2))),
-        indent(1)
-    )
+    remark_on_first_line(text, &variant.remark).mark()
 }

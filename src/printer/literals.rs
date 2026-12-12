@@ -6,8 +6,9 @@
 //!
 //! [grammar.md]: https://github.com/warp-lang/warp/blob/main/docs/grammar.md
 
-use super::strings::string_literal;
-use crate::tree::{Float, Lit, StringPart};
+use super::Printed;
+use super::strings::text_literal;
+use crate::tree::{Float, Lit};
 
 /// An integer, in decimal and without separators (§8 rule 7).
 pub(super) fn int_text(number: u128) -> String {
@@ -25,11 +26,11 @@ pub(super) fn bool_text(value: bool) -> String {
 }
 
 /// The literal a pattern matches, printed as the value it is.
-pub(super) fn lit_text(literal: &Lit) -> String {
+pub(super) fn lit_text(literal: &Lit) -> Printed {
     match literal {
-        Lit::Int(number) => int_text(*number),
-        Lit::Float(number) => float_text(*number),
-        Lit::String(text) => string_literal(&[StringPart::Text(text.clone())]),
-        Lit::Bool(value) => bool_text(*value),
+        Lit::Int(number) => Printed::of(&int_text(*number)),
+        Lit::Float(number) => Printed::of(&float_text(*number)),
+        Lit::String(text) => text_literal(text),
+        Lit::Bool(value) => Printed::of(&bool_text(*value)),
     }
 }

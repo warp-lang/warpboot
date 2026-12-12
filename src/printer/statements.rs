@@ -6,65 +6,91 @@
 use super::expressions::expr;
 use super::indent;
 use super::remarks::remark_on_last_line;
+use super::types::ty as ty_text;
+use super::{Printed, Step};
 use crate::tree::{Block, Statement};
 
 /// A block, with its opening brace first and its closing brace at `level`.
-pub(super) fn block(block: &Block, level: usize) -> String {
-    let mut out = String::new();
-    out.push_str("{\n");
-    for statement in &block.statements {
-        out.push_str(&indent(level + 1));
-        out.push_str(&statement_text(statement, level + 1));
-        out.push('\n');
+pub(super) fn block(block: &Block, level: usize) -> Printed {
+    let mut out = Printed::new();
+    out.write("{\n");
+    for (at, statement) in block.statements.iter().enumerate() {
+        out.write(&indent(level + 1));
+        out.at(
+            &[Step::field("statements"), Step::index(at)],
+            statement_text(statement, level + 1),
+        );
+        out.write("\n");
     }
     if let Some(value) = &block.value {
-        out.push_str(&indent(level + 1));
-        let text = expr(value, level + 1);
-        out.push_str(&remark_on_last_line(&text, &block.value_remark));
-        out.push('\n');
+        out.write(&indent(level + 1));
+        let text = remark_on_last_line(expr(value, level + 1), &block.value_remark);
+        out.field("value", text);
+        out.write("\n");
     }
-    out.push_str(&indent(level));
-    out.push('}');
-    out.push_str(&match &block.remark {
-        Some(remark) => format!(" // {remark}"),
-        None => String::new(),
-    });
-    out
+    out.write(&indent(level));
+    out.write("}");
+    if let Some(remark) = &block.remark {
+        out.write(" // ");
+        out.write(remark);
+    }
+    out.mark()
 }
 
-fn statement_text(statement: &Statement, level: usize) -> String {
-    match statement {
+fn statement_text(statement: &Statement, level: usize) -> Printed {
+    let text = match statement {
         Statement::Let(binding) => {
-            let mut text = String::from("let ");
+            let mut text = Printed::new();
+            text.write("let ");
             if binding.mutable {
-                text.push_str("mut ");
+                text.write("mut ");
             }
-            text.push_str(&binding.name);
+            text.write(&binding.name);
             if let Some(ty) = &binding.ty {
-                text.push_str(": ");
-                text.push_str(&super::types::ty(ty));
+                text.write(": ");
+                text.field("ty", ty_text(ty));
             }
-            text.push_str(" = ");
-            text.push_str(&expr(&binding.value, level));
-            remark_on_last_line(&text, &binding.remark)
+            text.write(" = ");
+            text.field("value", expr(&binding.value, level));
+            remark_on_last_line(text, &binding.remark)
         }
         Statement::Assign {
             target,
             value,
             remark,
-        } => remark_on_last_line(
-            &format!("{} = {}", expr(target, level), expr(value, level)),
-            remark,
-        ),
-        Statement::Expr { value, remark } => remark_on_last_line(&expr(value, level), remark),
-        Statement::Return { value, remark } => remark_on_last_line(
-            &match value {
-                Some(value) => format!("return {}", expr(value, level)),
-                None => "return".to_owned(),
-            },
-            remark,
-        ),
-        Statement::Break { remark } => remark_on_last_line("break", remark),
-        Statement::Continue { remark } => remark_on_last_line("continue", remark),
-    }
+        } => {
+            let mut text = Printed::new();
+            text.field("target", expr(target, level));
+            text.write(" = ");
+            text.field("value", expr(value, level));
+            remark_on_last_line(text, remark)
+        }
+        Statement::Expr { value, remark } => {
+            let mut text = Printed::new();
+            text.field("value", expr(value, level));
+            remark_on_last_line(text, remark)
+        }
+        Statement::Return { value, remark } => {
+            let mut text = Printed::new();
+            match value {
+                Some(value) => {
+                    text.write("return ");
+                    text.field("value", expr(value, level));
+                }
+                None => text.write("return"),
+            }
+            remark_on_last_line(text, remark)
+        }
+        Statement::Break { remark } => {
+            let mut text = Printed::new();
+            text.write("break");
+            remark_on_last_line(text, remark)
+        }
+        Statement::Continue { remark } => {
+            let mut text = Printed::new();
+            text.write("continue");
+            remark_on_last_line(text, remark)
+        }
+    };
+    text.mark()
 }
