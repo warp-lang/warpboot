@@ -1,11 +1,14 @@
-//! Two of milestone 5's exit criteria, each asserted where it can fail.
+//! Milestone 5's rename-in-one-branch exit criterion, asserted over a real merge.
 //!
-//! [roadmap.md] asks for two behaviours that no test in this repository checked:
-//! that every ID survives a package being deleted and cloned, and that a rename
-//! in one branch and an edit in another merge into one item with one ID. Both
-//! are properties of the toolchain rather than of a function, so both are built
-//! the way a client builds them — a package on disk, `patch::apply`, and, for
-//! the second, a real `git merge`.
+//! [roadmap.md] asks that a rename in one branch and an edit in another merge
+//! keeps one ID, "read from the committed records rather than re-derived". That
+//! is a property of the toolchain and of git together, so it is built the way a
+//! client builds it: a package on disk, `patch::apply` in each branch, a real
+//! `git merge`, and `Package::read` on the result.
+//!
+//! The clone criterion is `tests/records.rs`'s `a_clone_reproduces_every_id_from_the_records`,
+//! which was written first and checks more: it moves an item between modules and
+//! reads every ID back from the copy.
 //!
 //! [roadmap.md]: https://github.com/warp-lang/warp/blob/main/docs/roadmap.md
 
@@ -16,7 +19,7 @@ use std::process::Command;
 use serde_json::{Value, json};
 use warpboot::{contract, package::Package, patch};
 
-/// The package name both tests declare.
+/// The package name the test declares.
 const MANIFEST: &str = "name = \"criteria\"\n";
 
 /// Two functions, so an edit can land on one while a rename lands on the other.
@@ -38,43 +41,12 @@ impl Dir {
         fs::create_dir_all(&root).expect("the temp root is writable");
         Self { root }
     }
-
-    fn write(&self, relative: &str, contents: &str) {
-        let path = self.root.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("the directory is writable");
-        }
-        fs::write(path, contents).expect("the file is writable");
-    }
 }
 
 impl Drop for Dir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
-}
-
-/// Every record file a package holds, by name, as it stands.
-fn records(root: &Path) -> Vec<(String, String)> {
-    let Ok(entries) = fs::read_dir(root.join("ids")) else {
-        return Vec::new();
-    };
-
-    let mut records: Vec<(String, String)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "id"))
-        .map(|path| {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let text = fs::read_to_string(&path).expect("a record is readable");
-            (name, text)
-        })
-        .collect();
-    records.sort();
-    records
 }
 
 fn revision(root: &Path) -> String {
@@ -109,66 +81,6 @@ fn apply(root: &Path, request_id: &str, edits: Value) {
         outcome.applied(),
         "{request_id} was refused: {:?}",
         outcome.rejections
-    );
-}
-
-/// Copies every file under `from` into `to`.
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("the copy is writable");
-    for entry in fs::read_dir(from)
-        .expect("the source reads")
-        .filter_map(Result::ok)
-    {
-        let source = entry.path();
-        let target = to.join(entry.file_name());
-        if source.is_dir() {
-            copy(&source, &target);
-        } else {
-            fs::copy(&source, &target).expect("the file copies");
-        }
-    }
-}
-
-#[test]
-fn every_id_is_the_same_after_the_package_is_deleted_and_cloned() {
-    let package = Dir::new("reclone");
-    package.write("warp.toml", MANIFEST);
-    package.write("a.warp", SOURCE);
-
-    let renamed = item_named(&package.root, "one").0;
-    apply(
-        &package.root,
-        "rename",
-        json!([{ "item": renamed.clone(), "rename": "uno" }]),
-    );
-
-    let before = records(&package.root);
-    let before_revision = revision(&package.root);
-    assert_eq!(before.len(), 1, "the rename registered one: {before:?}");
-    let (_, record) = &before[0];
-    assert!(
-        record.contains("\"name\":\"uno\"") && record.contains("\"birth_name\":\"one\""),
-        "the record carries the new name and the birth: {record}"
-    );
-
-    let clone = Dir::new("reclone-copy");
-    copy(&package.root, &clone.root);
-    fs::remove_dir_all(&package.root).expect("the workspace is deleted");
-
-    assert_eq!(
-        records(&clone.root),
-        before,
-        "a record is a file, not a cache: a clone has the bytes it had"
-    );
-    assert_eq!(
-        revision(&clone.root),
-        before_revision,
-        "and the state it names is the same state"
-    );
-    assert_eq!(
-        item_named(&clone.root, "uno").0,
-        renamed,
-        "an ID comes from the record, not from the path the package sits on"
     );
 }
 
