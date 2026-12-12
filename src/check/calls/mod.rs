@@ -69,7 +69,9 @@ use crate::types::Type;
 mod cast;
 mod expr;
 mod literals;
-mod lower;
+// The lowering is the checker's one written-type-to-type function, so the move
+// pass reads this table rather than writing a second one (warpboot#84).
+pub(crate) mod lower;
 mod walk;
 
 #[cfg(test)]

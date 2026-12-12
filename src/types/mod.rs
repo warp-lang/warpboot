@@ -16,11 +16,13 @@
 //!   tuple of §3, not a primitive name ([warp#208]), so [`Type::Unit`] renders
 //!   `()` and [`Prim::named`] answers `None` for `Unit`.
 //! - §2's copy/move table is [`Type::is_copyable`]: the four primitives whose
-//!   column says they copy, a tuple when every member copies, and everything
-//!   else — `String`, `Bytes`, a declared type, a collection, a function value,
-//!   a reference, a union, a type parameter — moves. A parameter moves because
-//!   copying is not one of §5's operations, and a value read out of a live
-//!   borrow therefore cannot be copied out ([decision 0019]).
+//!   column says they copy, a reference, and a tuple or a union when every member
+//!   or case copies; everything else — `String`, `Bytes`, a declared type, a
+//!   collection, a function value, a type parameter — moves. A reference copies
+//!   because it owns nothing and a copy is another handle to the same borrow, not
+//!   a second borrow, and a union copies with the case it holds ([decision 0022]).
+//!   A parameter moves because copying is not one of §5's operations, and a value
+//!   read out of a live borrow therefore cannot be copied out ([decision 0019]).
 //! - §3's reference is [`Type::Ref`] or [`Type::RefMut`]. [`Type::referent`] is
 //!   the type `*r` denotes and an access through `r` reads: the referent, not a
 //!   copy of it, so reading it copies or moves by [`Type::is_copyable`]
@@ -55,6 +57,7 @@
 //! [decision 0018]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0018-a-dereference-denotes-the-referent.md
 //! [decision 0019]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0019-nothing-copies-a-value-out-of-a-borrow.md
 //! [decision 0021]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0021-a-map-key-is-not-a-type-parameter.md
+//! [decision 0022]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0022-a-reference-is-copyable-and-a-union-copies-with-its-cases.md
 
 use crate::tree::Prim;
 
@@ -165,20 +168,28 @@ impl Type {
 
     /// Whether a value of this type is copied rather than moved ([model.md] §2).
     ///
-    /// §2 names the copyable column — `Bool`, `Int`, `U32`, `F64`, and a tuple
-    /// of copyable values — and everything else moves. A parameter is in
+    /// §2's copyable column is `Bool`, `Int`, `U32`, `F64`, a reference, a tuple
+    /// of copyable values, and a union whose every case is copyable; everything
+    /// else moves. A reference copies because it names a place and owns nothing —
+    /// it is never dropped (§5), so a copy duplicates no storage — and a copy is
+    /// another handle to the same borrow rather than a second borrow
+    /// ([decision 0022]). A union copies with the case it holds, so it copies
+    /// when every case does, which is §3's tuple rule over arms. A parameter is in
     /// everything else: copying is not one of §5's operations, so nothing
-    /// establishes that an instantiation is copyable, which is why a value
-    /// cannot be copied out of a live borrow ([decision 0019]).
+    /// establishes that an instantiation is copyable, which is why a value cannot
+    /// be copied out of a live borrow ([decision 0019]).
     ///
     /// [model.md]: https://github.com/warp-lang/warp/blob/main/docs/model.md
     /// [decision 0019]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0019-nothing-copies-a-value-out-of-a-borrow.md
+    /// [decision 0022]: https://github.com/warp-lang/warp/blob/main/docs/decisions/0022-a-reference-is-copyable-and-a-union-copies-with-its-cases.md
     pub fn is_copyable(&self) -> bool {
         match self {
             Type::Prim(prim) => {
                 matches!(prim, Prim::Bool | Prim::Int | Prim::U32 | Prim::F64)
             }
+            Type::Ref { .. } | Type::RefMut { .. } => true,
             Type::Tuple(items) => items.iter().all(Type::is_copyable),
+            Type::Union(arms) => arms.iter().all(Type::is_copyable),
             Type::Unit => true,
             _ => false,
         }

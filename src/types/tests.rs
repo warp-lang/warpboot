@@ -261,6 +261,10 @@ fn nothing_inserts_a_space_of_its_own() {
 #[test]
 fn copyable_is_the_copy_column_of_the_table() {
     let bytes = Type::Prim(Prim::Bytes);
+    let exclusive = Type::RefMut {
+        lifetime: None,
+        ty: Box::new(u32_ty()),
+    };
 
     assert!(bool_ty().is_copyable());
     assert!(u32_ty().is_copyable());
@@ -275,7 +279,9 @@ fn copyable_is_the_copy_column_of_the_table() {
     assert!(!Type::Map(Box::new(u32_ty()), Box::new(u32_ty())).is_copyable());
     assert!(!predicate().is_copyable());
     assert!(!fallible().is_copyable());
-    assert!(!shared(u32_ty()).is_copyable());
+    assert!(Type::Union(vec![u32_ty(), bool_ty()]).is_copyable());
+    assert!(shared(u32_ty()).is_copyable());
+    assert!(exclusive.is_copyable());
     assert!(!Type::Param("T".to_owned()).is_copyable());
 }
 
