@@ -11,12 +11,12 @@ use crate::package::Package;
 use super::*;
 
 /// A throwaway package under the system temp directory.
-struct Case {
+pub(super) struct Case {
     root: PathBuf,
 }
 
 impl Case {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let root =
             std::env::temp_dir().join(format!("warpboot-calls-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -24,7 +24,7 @@ impl Case {
         Self { root }
     }
 
-    fn write(&self, file: &str, contents: &str) -> &Self {
+    pub(super) fn write(&self, file: &str, contents: &str) -> &Self {
         let path = self.root.join(file);
         fs::create_dir_all(path.parent().expect("a file has a directory"))
             .expect("the file's directory is writable");
@@ -32,14 +32,14 @@ impl Case {
         self
     }
 
-    fn answer(&self, only: Vec<String>) -> check::Answer {
+    pub(super) fn answer(&self, only: Vec<String>) -> check::Answer {
         check::run(&Request {
             roots: vec![self.root.clone()],
             only,
         })
     }
 
-    fn objects(&self) -> Vec<Value> {
+    pub(super) fn objects(&self) -> Vec<Value> {
         self.answer(Vec::new())
             .diagnostics
             .iter()
@@ -48,7 +48,7 @@ impl Case {
     }
 
     /// The code of every diagnostic, in the order the answer sorted them.
-    fn codes(&self) -> Vec<String> {
+    pub(super) fn codes(&self) -> Vec<String> {
         self.objects()
             .iter()
             .map(|object| object["code"].as_str().expect("a code").to_owned())
@@ -56,7 +56,7 @@ impl Case {
     }
 
     /// The item's printed form, which a span is offsets into.
-    fn printed(&self, id: &str) -> String {
+    pub(super) fn printed(&self, id: &str) -> String {
         let package = Package::read(&self.root).expect("the package reads");
         let (_, assigned) = package.item(id).expect("the answer named a package item");
         crate::printer::item_with_spans(&assigned.item)
@@ -65,7 +65,7 @@ impl Case {
     }
 
     /// The text the object's span covers, which is how a span is asserted.
-    fn covered(&self, object: &Value) -> String {
+    pub(super) fn covered(&self, object: &Value) -> String {
         let id = object["item"].as_str().expect("an item-spanned object");
         let from = object["span"]["from"].as_u64().expect("a start") as usize;
         let to = object["span"]["to"].as_u64().expect("an end") as usize;
@@ -73,7 +73,7 @@ impl Case {
     }
 
     /// The id of the item named `name`, which `only` needs.
-    fn id(&self, name: &str) -> String {
+    pub(super) fn id(&self, name: &str) -> String {
         let package = Package::read(&self.root).expect("the package reads");
         for module in package.modules() {
             for assigned in &module.items {
@@ -420,74 +420,4 @@ fn the_cast_fix_stops_the_diagnostic_it_is_offered_for() {
 
     assert!(outcome.applied(), "{:?}", outcome.rejections);
     assert!(case.codes().is_empty(), "{:?}", case.codes());
-}
-
-#[test]
-fn a_literal_takes_the_type_its_position_writes() {
-    let case = Case::new("literal-fixed");
-    case.write(
-        "a.warp",
-        "module a\n\nfn id(n: U32) -> U32 {\n    n\n}\n\nfn use() -> U32 {\n    let a: U32 = 1\n    let b: Int = -1\n    let c: U32 = id(7)\n    a + c\n}\n",
-    );
-
-    assert!(
-        case.objects().is_empty(),
-        "an annotation, a parameter and a return fix the literal; {:#?}",
-        case.objects()
-    );
-}
-
-#[test]
-fn a_literal_that_does_not_fit_the_type_it_was_given_is_out_of_range() {
-    let case = Case::new("literal-range");
-    case.write(
-        "a.warp",
-        "module a\n\nfn top() -> U32 {\n    let n: U32 = 4294967296\n    n\n}\n\nfn negative() -> U32 {\n    let n: U32 = -1\n    n\n}\n",
-    );
-
-    let objects = case.objects();
-    assert_eq!(objects.len(), 2, "{objects:#?}");
-    for object in &objects {
-        assert_eq!(object["code"], literals::OUT_OF_RANGE);
-        assert_eq!(object["message"]["template"], literals::RANGE_TEMPLATE);
-        assert_eq!(
-            object["message"]["params"],
-            json!({}),
-            "the catalog's row carries no parameter"
-        );
-        assert!(object.get("types").is_none(), "E0203 compares no two types");
-        assert!(object.get("fix").is_none(), "the row offers none");
-    }
-
-    let mut covered: Vec<String> = objects.iter().map(|object| case.covered(object)).collect();
-    covered.sort();
-    assert_eq!(covered, ["-1", "4294967296"]);
-}
-
-#[test]
-fn an_inferred_literal_is_int_and_a_float_is_f64_in_every_position() {
-    let case = Case::new("literal-default");
-    case.write(
-        "a.warp",
-        "module a\n\nfn inferred() -> () {\n    let x = 1\n    let y: U32 = x\n    ()\n}\n\nfn float() -> () {\n    let z: Int = 1.5\n    ()\n}\n",
-    );
-
-    let objects = case.objects();
-    assert_eq!(objects.len(), 2, "{objects:#?}");
-    let mut types: Vec<Value> = objects
-        .iter()
-        .map(|object| object["types"].clone())
-        .collect();
-    types.sort_by_key(|types| types["found"].as_str().unwrap_or_default().to_owned());
-    assert_eq!(
-        types,
-        [
-            json!({ "expected": "Int", "found": "F64" }),
-            json!({ "expected": "U32", "found": "Int" })
-        ]
-    );
-    assert!(
-        objects.iter().all(|object| object.get("fix").is_some()),
-        "§7 casts both of these"
-    );
 }
