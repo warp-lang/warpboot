@@ -64,17 +64,7 @@ pub fn run(root: &Path) -> io::Result<Run> {
 
     for case in cases(root)? {
         let name = case_name(root, &case);
-        let mut produced = Vec::new();
-
-        for file in files::collect(&case)? {
-            let shown = relative(&case, &file);
-            let bytes = fs::read(&file)?;
-            let derived = files::module_path(&shown);
-            produced.extend(files::diagnose(&shown, &derived, &bytes));
-        }
-
-        let mut diagnostics: Vec<Value> = produced.iter().map(Diagnostic::to_json).collect();
-        sort(&mut diagnostics);
+        let diagnostics = diagnose_case(&case)?;
 
         let status = if diagnostics.is_empty() {
             "ok"
@@ -97,6 +87,28 @@ pub fn run(root: &Path) -> io::Result<Run> {
     }
 
     Ok(run)
+}
+
+/// Every diagnostic a case produces, sorted as §4 sorts them.
+///
+/// This is the reading [`run`] compares against a case's `expected.json`, made
+/// public so a property over the corpus reads a case exactly as the corpus does
+/// instead of keeping a second copy of the loop ([`fixcheck`]).
+///
+/// [`fixcheck`]: crate::fixcheck
+pub fn diagnose_case(case: &Path) -> io::Result<Vec<Value>> {
+    let mut produced = Vec::new();
+
+    for file in files::collect(case)? {
+        let shown = relative(case, &file);
+        let bytes = fs::read(&file)?;
+        let derived = files::module_path(&shown);
+        produced.extend(files::diagnose(&shown, &derived, &bytes));
+    }
+
+    let mut diagnostics: Vec<Value> = produced.iter().map(Diagnostic::to_json).collect();
+    sort(&mut diagnostics);
+    Ok(diagnostics)
 }
 
 /// Every case under `root`, sorted by path: each immediate subdirectory whose
@@ -264,7 +276,12 @@ fn file_name(path: &Path) -> String {
 
 /// A case named from its corpus root's parent, as §5's records are:
 /// `tests/0001-effect-not-declared`.
-fn case_name(root: &Path, case: &Path) -> String {
+///
+/// Public so a property over the corpus names a case the way the corpus does
+/// ([`fixcheck`]).
+///
+/// [`fixcheck`]: crate::fixcheck
+pub fn case_name(root: &Path, case: &Path) -> String {
     match file_name(root) {
         name if name.is_empty() => relative(root, case),
         name => format!("{name}/{}", relative(root, case)),

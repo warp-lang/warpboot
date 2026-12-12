@@ -16,6 +16,7 @@ pub mod coverage;
 pub mod decode;
 pub mod diagnostic;
 pub mod files;
+pub mod fixcheck;
 pub mod identity;
 pub mod lexer;
 pub mod merge_check;
