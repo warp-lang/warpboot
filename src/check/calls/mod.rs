@@ -14,7 +14,9 @@
 //! required in. The five this module checks are the five the code's row names:
 //! an argument, a return value, a `let` annotation's initializer, a condition,
 //! and an operand of §7's arithmetic. A contract clause is the same code in a
-//! sixth position and is not here (warpboot#88).
+//! sixth position and is not here (warpboot#88), and §6 adds a seventh with no
+//! expression in it at all: the type a pattern's literal must have is the
+//! scrutinee's ([`patterns`]).
 //!
 //! §7's other half is the literal: an integer literal is untyped until its
 //! context fixes it, and a literal outside the range of the type it was given is
@@ -63,13 +65,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::diagnostic::Diagnostic;
 use crate::package::{Assigned, Module};
 use crate::printer::{self, Printed, Step};
-use crate::tree::{Expr, Fn, Item, Param, Pattern, Ty, TypeParam};
+use crate::tree::{Expr, Fn, Item, Param, Ty, TypeParam};
 use crate::types::Type;
 
 mod cast;
 mod expr;
 mod literals;
 mod lower;
+mod patterns;
 mod walk;
 
 #[cfg(test)]
@@ -117,6 +120,8 @@ pub(super) struct Index {
     /// The type and error names this module declares, which a written type may
     /// name (§4).
     types: BTreeSet<String>,
+    /// What those declarations hold, which a pattern's fields are typed from (§6).
+    shapes: patterns::Shapes,
 }
 
 impl Index {
@@ -125,6 +130,7 @@ impl Index {
         let path: Vec<String> = module.path.split("::").map(str::to_owned).collect();
         let mut items = BTreeMap::new();
         let mut types = BTreeSet::new();
+        let shapes = patterns::Shapes::of(module);
 
         for assigned in &module.items {
             if matches!(assigned.item, Item::Type(_) | Item::Error(_)) {
@@ -157,6 +163,7 @@ impl Index {
             module: path,
             items,
             types,
+            shapes,
         }
     }
 
@@ -337,31 +344,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Binds every name `pattern` introduces, each with no known type.
-    ///
-    /// What a pattern's binding means needs the scrutinee's type, which is the
-    /// place model's (warpboot#83), so the names are bound and left unknown: in
-    /// scope, so nothing of the same name resolves past them, and untyped, so no
-    /// position they stand in reports a mismatch.
-    fn bind_pattern(&mut self, pattern: &Pattern) {
-        match pattern {
-            Pattern::Bind(name) => self.bind(name, None),
-            Pattern::Tuple(items) => {
-                for item in items {
-                    self.bind_pattern(item);
-                }
-            }
-            Pattern::Variant { fields, .. } => {
-                for (_, field) in fields.iter().flatten() {
-                    if let Some(field) = field {
-                        self.bind_pattern(field);
-                    }
-                }
-            }
-            Pattern::Wild | Pattern::Lit(_) => {}
-        }
-    }
-
     /// Reports `found` where `expected` is required, when both are known types
     /// ([`lower::known`]) and `expected` does not accept `found`.
     fn compare(&mut self, found: Option<&Type>, expected: &Type, path: &[Step]) {
@@ -382,23 +364,47 @@ impl<'a> Ctx<'a> {
 
     /// `WARP-E0101`, with the cast a fix promises where §7 gives one.
     fn mismatch(&mut self, expected: &Type, found: &Type, path: &[Step]) {
-        let Some(range) = self.printed.span(path) else {
+        let Some(diagnostic) = self.mismatch_object(expected, found, path) else {
             return;
         };
-        let mut diagnostic = Diagnostic::in_item(
-            TYPE_MISMATCH,
-            TYPE_TEMPLATE,
-            self.id,
-            range.start,
-            range.end,
-        )
-        .types(expected.render(self.module()), found.render(self.module()));
 
-        if let Some(fix) = cast::fix(self, path, found, expected) {
-            diagnostic = diagnostic.with_fix(fix);
-        }
+        let diagnostic = match cast::fix(self, path, found, expected) {
+            Some(fix) => diagnostic.with_fix(fix),
+            None => diagnostic,
+        };
 
         self.diagnostics.push(diagnostic);
+    }
+
+    /// `WARP-E0101` in a pattern, which offers no fix.
+    ///
+    /// §7's repair is a cast inserted into an expression, and a pattern is not
+    /// one: `match code { "ok" => … }` over an `Int` is not repaired by writing a
+    /// cast, so the object is the code, the template, the two types, and the
+    /// literal's span with no `fix`. The cast a fix would write is the same one
+    /// §7 joins the two types with, so offering it would promise a repair that
+    /// does not exist.
+    fn mismatch_in_pattern(&mut self, expected: &Type, found: &Type, path: &[Step]) {
+        let Some(diagnostic) = self.mismatch_object(expected, found, path) else {
+            return;
+        };
+
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// The `WARP-E0101` object without its fix, which each caller decides.
+    fn mismatch_object(&self, expected: &Type, found: &Type, path: &[Step]) -> Option<Diagnostic> {
+        let range = self.printed.span(path)?;
+        Some(
+            Diagnostic::in_item(
+                TYPE_MISMATCH,
+                TYPE_TEMPLATE,
+                self.id,
+                range.start,
+                range.end,
+            )
+            .types(expected.render(self.module()), found.render(self.module())),
+        )
     }
 
     /// `WARP-E0103` at the call `path` names, for the callee `id` names.
