@@ -89,13 +89,15 @@ pub struct Corpus {
     pub dir: PathBuf,
 }
 
-/// `warpboot coverage [--contract <version>] <spec>`
+/// `warpboot coverage [--contract <version>] [--baseline <file>] <spec>`
 #[derive(Debug, PartialEq, Eq)]
 pub struct Coverage {
     /// The contract version the client was written against.
     pub contract: Option<String>,
     /// The specification checkout whose catalog and cases are compared.
     pub spec: PathBuf,
+    /// The baseline to compare against; the committed one when absent.
+    pub baseline: Option<PathBuf>,
 }
 
 /// `warpboot serve [--contract <version>]`
@@ -214,29 +216,41 @@ fn parse_merge_check(args: &[String]) -> Result<Command, String> {
 }
 
 fn parse_corpus(args: &[String]) -> Result<Command, String> {
-    let (contract, dir) =
-        parse_one_path(args, "corpus", "a directory of cases, e.g. `corpus tests`")?;
+    let (contract, dir, _) = parse_one_path(
+        args,
+        "corpus",
+        "a directory of cases, e.g. `corpus tests`",
+        false,
+    )?;
 
     Ok(Command::Corpus(Corpus { contract, dir }))
 }
 
 fn parse_coverage(args: &[String]) -> Result<Command, String> {
-    let (contract, spec) = parse_one_path(
+    let (contract, spec, baseline) = parse_one_path(
         args,
         "coverage",
         "a specification checkout, e.g. `coverage target/spec`",
+        true,
     )?;
 
-    Ok(Command::Coverage(Coverage { contract, spec }))
+    Ok(Command::Coverage(Coverage {
+        contract,
+        spec,
+        baseline,
+    }))
 }
 
-/// One directory and an optional contract: what `corpus` and `coverage` both take.
+/// One directory, an optional contract, and — when `allows_baseline` — the
+/// baseline file `coverage` may compare against.
 fn parse_one_path(
     args: &[String],
     command: &str,
     needed: &str,
-) -> Result<(Option<String>, PathBuf), String> {
+    allows_baseline: bool,
+) -> Result<(Option<String>, PathBuf, Option<PathBuf>), String> {
     let mut contract = None;
+    let mut baseline = None;
     let mut dir = None;
 
     let mut args = args.iter();
@@ -249,6 +263,12 @@ fn parse_one_path(
                         .clone(),
                 );
             }
+            "--baseline" if allows_baseline => {
+                baseline = Some(PathBuf::from(args.next().ok_or(
+                    "`--baseline` needs a file, e.g. `--baseline coverage-baseline.json`",
+                )?));
+            }
+            "--baseline" => return Err(format!("`{command}` takes no `--baseline`")),
             option if option.starts_with('-') => return Err(format!("unknown option `{option}`")),
             _ if dir.is_some() => {
                 return Err(format!("`{command}` runs one directory at a time"));
@@ -261,7 +281,7 @@ fn parse_one_path(
         return Err(format!("`{command}` needs {needed}"));
     };
 
-    Ok((contract, dir))
+    Ok((contract, dir, baseline))
 }
 
 fn parse_serve(args: &[String]) -> Result<Command, String> {
@@ -409,11 +429,20 @@ fn run_merge_check(command: &MergeCheck) -> ExitCode {
     }
 }
 
-/// Answers whether every code of classes 1-4 has a case: `0` when each has one or
-/// the specification cannot be asked, `1` when one has none. A skip is printed,
-/// because a specification that cannot be asked the question is not an answer.
+/// Answers whether every uncased code of classes 1-4 is in the baseline: `0` when
+/// the baseline is accurate or the specification cannot be asked, `1` when a new
+/// gap or a stale entry remains. A skip is printed, because a specification that
+/// cannot be asked the question is not an answer.
 fn run_coverage(command: &Coverage) -> ExitCode {
-    let report = match coverage::run(&command.spec) {
+    let baseline = match &command.baseline {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => return fail(format!("{}: {error}", display(path))),
+        },
+        None => coverage::BASELINE.to_owned(),
+    };
+
+    let report = match coverage::run_against(&command.spec, &baseline) {
         Ok(report) => report,
         Err(error) => return fail(error.to_string()),
     };
@@ -485,7 +514,10 @@ fn print_help() {
     println!("                               check the items of the package at a path, or here");
     println!("  serve                        speak JSON-RPC 2.0 over stdin and stdout");
     println!("  corpus <dir>                 run every case of a corpus under a directory");
-    println!("  coverage <spec>               whether every code of classes 1-4 has a case");
+    println!("  coverage [--baseline <file>] <spec>");
+    println!(
+        "                               whether every uncased code of classes 1-4 is in the baseline"
+    );
     println!("  merge-check <common> <ours> <theirs> [--merge <tree>]");
     println!("                               whether a merge is the merge of its two trees,");
     println!("                               where common is the merge base");
@@ -494,6 +526,7 @@ fn print_help() {
     println!("options:");
     println!("  --contract <version>         the contract version the client was written against");
     println!("  --only <id>                  check one item, and repeat for more");
+    println!("  --baseline <file>            the coverage baseline to compare against");
     println!();
     println!("exit codes: 0 ok, 1 diagnostics, 2 usage or contract mismatch, 3 incomplete");
     println!("merge-check: 0 sound or not applicable, 1 not sound, 3 could not decide");

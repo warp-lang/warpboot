@@ -35,7 +35,7 @@ $ target/debug/warpboot check target/spec/examples/hello/hello.warp
 ok: 1 files checked, 0 diagnostics, 0 unreadable
 ```
 
-`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `coverage` asks whether every `1xxx`, `2xxx`, `3xxx`, and `4xxx` code in the pinned specification's catalog has a case in its corpus, and names each code that has none. `merge-check` asks whether a merge is the merge of the two trees it joined, and `serve` speaks the contract's handshake and the same question over stdin and stdout.
+`target/spec` in that command is the specification checked out at the commit in `SPEC.lock`, which is what CI does. `check` reports the diagnostics in a file or a tree. `corpus` compares a directory of cases to their expected files and exits non-zero on the first difference. `coverage` asks whether every `1xxx`, `2xxx`, `3xxx`, and `4xxx` code in the pinned specification's catalog either has a case in its corpus or is named in `coverage-baseline.json` with the reason it has none; a code with no case that the baseline does not name fails, and so does a baseline entry whose code has gained a case, so the file cannot rot; an empty baseline is milestone 6's first exit criterion. `merge-check` asks whether a merge is the merge of the two trees it joined, and `serve` speaks the contract's handshake and the same question over stdin and stdout.
 
 The gates every change passes are the commands CI runs:
 
@@ -47,7 +47,7 @@ cargo test --all-targets
 ./target/debug/warpboot coverage spec
 ```
 
-The last one reads the catalog from the specification checked out at `SPEC.lock`; a pin that predates `docs/diagnostics.json` cannot be asked which codes there are, and the check prints that it is skipped and why rather than passing quietly.
+The last one reads the catalog from the specification checked out at `SPEC.lock` and the baseline committed beside it, `coverage-baseline.json` (`--baseline <file>` compares against another). A pin that predates `docs/diagnostics.json` cannot be asked which codes there are, and the check prints that it is skipped and why rather than passing quietly.
 
 ## License
 
