@@ -425,6 +425,29 @@ mod tests {
     }
 
     #[test]
+    fn a_module_that_disagrees_with_its_file_is_reported_and_keeps_its_items() {
+        let tree = Tree::new("mismatch");
+        tree.write("warp.toml", "name = \"mismatch\"\n");
+        tree.write(
+            "check/scan.warp",
+            "module lexer::scan\n\nfn one() -> Int {\n    1\n}\n",
+        );
+
+        let answer = run(&tree.request());
+
+        assert_eq!(answer.status, ERRORS);
+        assert_eq!(answer.checked, 1, "the item belongs to the module's path");
+        assert_eq!(answer.diagnostics.len(), 1);
+        let object = answer.diagnostics[0].to_json();
+        assert_eq!(object["code"], "WARP-E0303");
+        assert_eq!(object["span"]["file"], "check/scan.warp");
+        assert_eq!(
+            object["message"]["params"],
+            json!({ "declared": "lexer::scan", "derived": "check::scan" })
+        );
+    }
+
+    #[test]
     fn a_record_that_disagrees_names_the_item_and_what_it_contested() {
         let tree = Tree::new("disagreement");
         tree.write("a.warp", "module a\n\nfn one() -> Int {\n    1\n}\n");

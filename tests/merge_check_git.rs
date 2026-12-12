@@ -36,7 +36,7 @@ const ONE_AND_HELPER_B: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn he
 /// Milestone 5's exit criterion: git accepts the text, the check refuses it.
 #[test]
 fn git_accepts_two_edits_to_one_item_and_the_check_refuses_it() {
-    let merged = Merge::build("git-one-item", PAIR, PAIR_OURS, PAIR_THEIRS);
+    let merged = Merge::build("git-one-item", "a.warp", PAIR, PAIR_OURS, PAIR_THEIRS);
 
     let answer = merge_check::check(&merged.request());
 
@@ -47,7 +47,13 @@ fn git_accepts_two_edits_to_one_item_and_the_check_refuses_it() {
 
 #[test]
 fn git_merges_two_births_of_one_name_and_the_check_refuses_it() {
-    let merged = Merge::build("git-two-births", ONE, ONE_AND_HELPER_A, ONE_AND_HELPER_B);
+    let merged = Merge::build(
+        "git-two-births",
+        "a.warp",
+        ONE,
+        ONE_AND_HELPER_A,
+        ONE_AND_HELPER_B,
+    );
 
     let answer = merge_check::check(&merged.request());
 
@@ -57,7 +63,13 @@ fn git_merges_two_births_of_one_name_and_the_check_refuses_it() {
 
 #[test]
 fn a_real_merge_of_disjoint_items_passes() {
-    let merged = Merge::build("git-disjoint", ONE_AND_TWO, ONE_EDITED, TWO_EDITED);
+    let merged = Merge::build(
+        "git-disjoint",
+        "a.warp",
+        ONE_AND_TWO,
+        ONE_EDITED,
+        TWO_EDITED,
+    );
 
     let answer = merge_check::check(&merged.request());
 
@@ -71,7 +83,7 @@ fn requires_spec_a_real_corpus_file_merges_with_itself() {
     let spec = std::env::var("WARPBOOT_SPEC").expect("WARPBOOT_SPEC names a warp checkout");
     let corpus = fs::read_to_string(corpus_path(&spec)).expect("the corpus reads");
 
-    let merged = Merge::build("git-corpus", &corpus, &corpus, &corpus);
+    let merged = Merge::build("git-corpus", "header.warp", &corpus, &corpus, &corpus);
 
     let answer = merge_check::check(&merged.request());
 

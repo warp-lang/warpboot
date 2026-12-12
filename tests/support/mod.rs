@@ -126,7 +126,12 @@ pub struct Merge {
 
 impl Merge {
     /// Merges a branch into `main`, both from `common`, and checks out four trees.
-    pub fn build(name: &str, common: &str, ours: &str, theirs: &str) -> Self {
+    ///
+    /// `file` is where the text lives, relative to the package root; the three
+    /// texts must declare the module it derives ([files.md] §2).
+    ///
+    /// [files.md]: https://github.com/warp-lang/warp/blob/main/docs/files.md
+    pub fn build(name: &str, file: &str, common: &str, ours: &str, theirs: &str) -> Self {
         let root = Tree::new(name).root.join("repo");
         fs::create_dir_all(&root).expect("the repo root is writable");
 
@@ -158,7 +163,7 @@ impl Merge {
         };
         let rev = |what: &str| git(&["rev-parse", what]).trim().to_owned();
         let write = |text: &str| {
-            fs::write(root.join("a.warp"), text).expect("the file is writable");
+            fs::write(root.join(file), text).expect("the file is writable");
         };
 
         fs::write(root.join("warp.toml"), MANIFEST).expect("the manifest is writable");
