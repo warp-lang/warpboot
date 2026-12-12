@@ -14,7 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::json;
 use warpboot::identity::{self, Kind};
 use warpboot::merge_check::{self, Answer, Request};
 use warpboot::package::Package;
@@ -30,6 +30,7 @@ const ONE_EDITED: &str =
     "module a\n\nfn one() -> Int {\n    10\n}\n\nfn two() -> Int {\n    2\n}\n";
 const UNO_EDITED: &str =
     "module a\n\nfn uno() -> Int {\n    10\n}\n\nfn two() -> Int {\n    2\n}\n";
+const TWO_ONES: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn one() -> Int {\n    2\n}\n";
 
 /// A throwaway directory of Warp source and records.
 struct Tree {
@@ -250,8 +251,8 @@ fn a_record_that_names_no_item_is_e0508_and_reads_nothing_further() {
     );
     assert_eq!(
         object["message"]["params"]["tree"],
-        Value::Null,
-        "the tree holds no item at the record's module and name"
+        json!([]),
+        "the tree holds no item at the record's kind, module, and name"
     );
     assert_eq!(
         object["span"]["file"],
@@ -278,7 +279,31 @@ fn two_live_records_that_name_one_item_name_it_from_both_sides() {
     let problems = package.problems();
     assert_eq!(problems.len(), 2, "{problems:?}");
     for problem in problems {
-        assert_eq!(problem.tree, Some((one.clone(), Kind::Function)));
+        assert_eq!(problem.tree, vec![(one.clone(), Kind::Function)]);
+    }
+}
+
+/// Two items of one kind and name in one module are both named by the diagnostic.
+#[test]
+fn a_disagreement_names_every_item_at_the_record_s_place() {
+    let one = identity::id(Kind::Function, "a", "one", 0);
+    let tree = Tree::with(
+        "two-at-one-place",
+        &[("a.warp", TWO_ONES)],
+        &[(one.clone(), record("a", "one", 0, "one"))],
+    );
+    let package = tree.package();
+    let problems = package.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+
+    let object = problems[0].to_json();
+    let held = object["message"]["params"]["tree"]
+        .as_array()
+        .expect("the tree is a list");
+    assert_eq!(held.len(), 2, "{object}");
+    for item in held {
+        assert_eq!(item["item"], one, "both items carry the record's ID");
+        assert_eq!(item["kind"], "function");
     }
 }
 
@@ -402,6 +427,7 @@ fn a_record_is_the_seven_keys_in_the_order_the_spec_names() {
         record.to_json(),
         "{\"kind\":\"function\",\"birth_module\":\"header\",\"birth_name\":\"parse_header\",\"ordinal\":0,\"module\":\"http\",\"name\":\"read_header\",\"retired\":false}"
     );
+    assert_eq!(record.to_json().len(), 136, "the length §4.3's span covers");
     assert_eq!(Record::from_json(&record.to_json()), Ok(record));
 }
 

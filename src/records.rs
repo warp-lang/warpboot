@@ -264,7 +264,8 @@ impl Registry {
     /// A record matches by its kind, module, and name, and it has to match one
     /// item and be the only live record that does. Two live records that name one
     /// item are the same disagreement seen from each of them, and each produces
-    /// its own diagnostic.
+    /// its own diagnostic. The tree carries every item at the triple, so a text
+    /// merge that left two of one kind and name loses neither.
     pub fn disagreements(&self, held: &[Held<'_>]) -> Vec<Disagreement> {
         let live: Vec<&(String, Record)> = self
             .records
@@ -296,7 +297,10 @@ impl Registry {
             found.push(Disagreement {
                 id: (*id).clone(),
                 record: (*record).clone(),
-                tree: names.first().map(|item| (item.id.to_owned(), item.kind)),
+                tree: names
+                    .iter()
+                    .map(|item| (item.id.to_owned(), item.kind))
+                    .collect(),
             });
         }
         found
@@ -454,7 +458,7 @@ mod tests {
         let found = registry.disagreements(&[held("a", Kind::Function, "one", &one)]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, id);
-        assert_eq!(found[0].tree, None);
+        assert!(found[0].tree.is_empty());
     }
 
     #[test]
@@ -473,7 +477,7 @@ mod tests {
         for disagreement in &found {
             assert_eq!(
                 disagreement.tree,
-                Some((one.clone(), Kind::Function)),
+                vec![(one.clone(), Kind::Function)],
                 "each record sees the item the other names"
             );
         }
