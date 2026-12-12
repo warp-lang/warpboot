@@ -18,6 +18,10 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// One file whose only item is a function, and one whose items are two.
+const ONE: &str = "module a\n\nfn one() -> Int {\n    1\n}\n";
+const TWO: &str = "module a\n\nfn one() -> Int {\n    1\n}\n\nfn two() -> Int {\n    2\n}\n";
+
 /// Runs a whole `serve` session: writes `input`, closes the pipe, reads the answer.
 fn serve(args: &[&str], input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_warpboot"))
@@ -166,7 +170,7 @@ impl Drop for Tree {
 #[test]
 fn a_clean_file_checks_ok() {
     let tree = Tree::new("clean");
-    tree.write("a.warp", "module a\n");
+    tree.write("a.warp", ONE);
 
     let output = warpboot(&["check", "--json", &tree.path("a.warp")]);
 
@@ -174,7 +178,7 @@ fn a_clean_file_checks_ok() {
     let report: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("one response object");
     assert_eq!(report["status"], "ok");
-    assert_eq!(report["checked"], 1);
+    assert_eq!(report["checked"], 1, "one item, not one file");
     assert_eq!(report["diagnostics"], serde_json::json!([]));
 }
 
@@ -196,9 +200,9 @@ fn a_missing_final_newline_is_a_diagnostic_and_exit_1() {
 }
 
 #[test]
-fn a_tree_is_checked_file_by_file() {
+fn a_tree_is_checked_item_by_item() {
     let tree = Tree::new("tree");
-    tree.write("good.warp", "module good\n");
+    tree.write("good.warp", TWO);
     tree.write("nested/bad.warp", "module nested.bad");
 
     let output = warpboot(&["check", "--json", &tree.root()]);
@@ -206,9 +210,103 @@ fn a_tree_is_checked_file_by_file() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("one response object");
-    assert_eq!(report["checked"], 2);
+    assert_eq!(
+        report["checked"], 2,
+        "the two items of `good.warp`, not the two files"
+    );
     assert_eq!(report["diagnostics"].as_array().expect("an array").len(), 1);
     assert_eq!(report["diagnostics"][0]["span"]["file"], "nested/bad.warp");
+}
+
+#[test]
+fn a_two_item_package_reports_two_checked() {
+    let tree = Tree::new("package");
+    tree.write("warp.toml", "name = \"package\"\n");
+    tree.write("a.warp", TWO);
+
+    let output = warpboot(&["check", "--json", &tree.root()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["checked"], 2);
+    assert_eq!(report["cached"], 0, "there is no cache yet: #94");
+}
+
+#[test]
+fn only_selects_the_item_it_names() {
+    let tree = Tree::new("only");
+    tree.write("warp.toml", "name = \"only\"\n");
+    tree.write("a.warp", TWO);
+
+    let root = std::path::PathBuf::from(tree.root());
+    let package = warpboot::package::Package::read(&root).expect("the package reads");
+    let id = package.modules()[0].items[1].id.clone();
+
+    let output = warpboot(&["check", "--json", "--only", &id, &tree.root()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["incomplete"], serde_json::json!([]));
+}
+
+#[test]
+fn only_naming_no_item_is_incomplete_and_exit_3() {
+    let tree = Tree::new("only-missing");
+    tree.write("a.warp", TWO);
+
+    let output = warpboot(&[
+        "check",
+        "--json",
+        "--only",
+        "w1:00000000000000000000000000",
+        &tree.root(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "incomplete");
+    assert_eq!(
+        report["incomplete"][0]["item"],
+        "w1:00000000000000000000000000"
+    );
+}
+
+#[test]
+fn a_record_that_disagrees_is_incomplete_and_names_the_item() {
+    let tree = Tree::new("disagreement");
+    tree.write("a.warp", ONE);
+
+    let gone = warpboot::identity::id(warpboot::identity::Kind::Function, "a", "gone", 0);
+    let record = warpboot::records::Record {
+        kind: warpboot::identity::Kind::Function,
+        birth_module: "a".to_owned(),
+        birth_name: "gone".to_owned(),
+        ordinal: 0,
+        module: "a".to_owned(),
+        name: "gone".to_owned(),
+        retired: false,
+    };
+    warpboot::records::Registry::write(std::path::Path::new(&tree.root()), &gone, &record)
+        .expect("the record is writable");
+
+    let output = warpboot(&["check", "--json", &tree.root()]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let report: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("one response object");
+    assert_eq!(report["status"], "incomplete");
+    assert_eq!(report["checked"], 0, "a disagreeing package holds no items");
+    assert_eq!(report["incomplete"][0]["item"], gone);
+    assert_eq!(
+        report["incomplete"][0]["because"],
+        "no item at this record's kind, module, and name"
+    );
+    assert_eq!(report["diagnostics"][0]["code"], "WARP-E0508");
 }
 
 #[test]

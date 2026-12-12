@@ -70,19 +70,30 @@ impl Package {
     ///
     /// `path` is a package root, or a single file, which is then its own
     /// package with the file's stem as its name and module path ([files.md] §3).
+    /// A single file is a package of one file: its siblings are not its modules,
+    /// and it holds no `ids/`, because a package of one has no directory to keep
+    /// records in.
     pub fn read(path: &Path) -> io::Result<Self> {
         let (root, name, single) = locate(path)?;
-        let registry = Registry::read(&root)?;
+        let registry = match &single {
+            Some(_) => Registry::default(),
+            None => Registry::read(&root)?,
+        };
+        let found = match &single {
+            Some(_) => vec![path.to_path_buf()],
+            None => files::collect(&root)?,
+        };
 
         let mut modules = Vec::new();
-        for file in files::collect(&root)? {
+        for file in found {
             let shown = files::display_path(&root, &file);
             let module_path = match &single {
                 Some(stem) => stem.clone(),
                 None => module_path_of(&shown),
             };
 
-            let bytes = fs::read(&file)?;
+            let bytes = fs::read(&file)
+                .map_err(|error| io::Error::new(error.kind(), format!("{shown}: {error}")))?;
             let (tree, problems) = read_tree(&shown, &bytes);
             let items = match tree {
                 Some(tree) => {
@@ -383,6 +394,31 @@ mod tests {
         assert_eq!(package.modules()[0].path, "header");
         assert_eq!(package.modules()[0].file, "header.warp");
         assert_eq!(package.modules()[0].items.len(), 1);
+    }
+
+    #[test]
+    fn a_single_file_does_not_take_its_directory_for_modules() {
+        let tree = Tree::new("single-siblings");
+        tree.write("header.warp", "module header\n");
+        tree.write(
+            "other.warp",
+            "module other\n\nfn one() -> Int {\n    1\n}\n",
+        );
+        tree.write(
+            "ids/aaaaaaaaaaaaaaaaaaaaaaaaaa.id",
+            "{\"kind\":\"function\",\"birth_module\":\"other\",\"birth_name\":\"one\",\"ordinal\":0,\"module\":\"other\",\"name\":\"one\",\"retired\":false}\n",
+        );
+
+        let package =
+            Package::read(&tree.root.join("header.warp")).expect("the file is its own package");
+
+        assert_eq!(package.modules().len(), 1, "a sibling is not a module");
+        assert_eq!(package.modules()[0].path, "header");
+        assert!(
+            package.problems().is_empty(),
+            "a package of one holds no records: {:?}",
+            package.problems()
+        );
     }
 
     #[test]

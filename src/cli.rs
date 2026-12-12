@@ -10,11 +10,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
-
 use crate::contract;
 use crate::corpus;
-use crate::files;
 use crate::merge_check;
 use crate::rpc;
 
@@ -48,13 +45,15 @@ pub enum Command {
     MergeCheck(MergeCheck),
 }
 
-/// `warpboot check [--json] [--contract <version>] [path]...`
+/// `warpboot check [--json] [--contract <version>] [--only <item>]... [path]...`
 #[derive(Debug, PartialEq, Eq)]
 pub struct Check {
     /// Write contract objects as JSON lines rather than text.
     pub json: bool,
     /// The contract version the client was written against.
     pub contract: Option<String>,
+    /// The items to check; empty means every item of every package read.
+    pub only: Vec<String>,
     /// The paths to check; empty means the current directory.
     pub paths: Vec<PathBuf>,
 }
@@ -121,6 +120,7 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
     let mut check = Check {
         json: false,
         contract: None,
+        only: Vec::new(),
         paths: Vec::new(),
     };
 
@@ -132,6 +132,15 @@ fn parse_check(args: &[String]) -> Result<Command, String> {
                 check.contract = Some(
                     args.next()
                         .ok_or("`--contract` needs a version, e.g. `--contract 1.0.0`")?
+                        .clone(),
+                );
+            }
+            "--only" => {
+                check.only.push(
+                    args.next()
+                        .ok_or(
+                            "`--only` needs an item ID, e.g. `--only w1:7k3q9r2mx8tb0c4vdh5n6s1pa`",
+                        )?
                         .clone(),
                 );
             }
@@ -290,7 +299,7 @@ pub fn execute(command: Command) -> ExitCode {
     }
 }
 
-/// Checks every file named, or every `.warp` file at or under a path.
+/// Checks a package, or the package of one file, and counts items, not files.
 ///
 /// The answer is one response object (contract §5, §9), whether the client asked
 /// for JSON or for lines: a check is a question with one answer.
@@ -301,74 +310,29 @@ fn run_check(check: &Check) -> ExitCode {
         check.paths.clone()
     };
 
-    let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut incomplete: Vec<Value> = Vec::new();
-
-    for root in &roots {
-        if !root.exists() {
-            incomplete.push(json!({ "path": display(root), "because": "no such path" }));
-            continue;
-        }
-
-        match files::collect(root) {
-            Ok(found) => files.extend(found.into_iter().map(|path| (root.clone(), path))),
-            Err(error) => {
-                incomplete.push(json!({ "path": display(root), "because": error.to_string() }));
-            }
-        }
-    }
-
-    let mut diagnostics = Vec::new();
-    for (root, path) in &files {
-        let shown = files::display_path(root, path);
-        match std::fs::read(path) {
-            Ok(bytes) => diagnostics.extend(files::diagnose(&shown, &bytes)),
-            Err(error) => {
-                incomplete.push(json!({ "path": shown, "because": error.to_string() }));
-            }
-        }
-    }
-
-    let status = if !diagnostics.is_empty() {
-        "errors"
-    } else if !incomplete.is_empty() {
-        "incomplete"
-    } else {
-        "ok"
-    };
-
-    let objects: Vec<Value> = diagnostics
-        .iter()
-        .map(crate::diagnostic::Diagnostic::to_json)
-        .collect();
+    let answer = crate::check::run(&crate::check::Request {
+        roots,
+        only: check.only.clone(),
+    });
 
     if check.json {
-        println!(
-            "{}",
-            json!({
-                "contract": contract::CONTRACT,
-                "status": status,
-                "diagnostics": objects,
-                "checked": files.len(),
-                "cached": 0,
-                "incomplete": incomplete,
-            })
-        );
+        println!("{}", answer.to_json());
     } else {
-        for diagnostic in &diagnostics {
+        for diagnostic in &answer.diagnostics {
             println!("{}", diagnostic.to_line());
         }
         println!(
-            "{status}: {} files checked, {} diagnostics, {} unreadable",
-            files.len(),
-            diagnostics.len(),
-            incomplete.len()
+            "{}: {} items checked, {} diagnostics, {} incomplete",
+            answer.status,
+            answer.checked,
+            answer.diagnostics.len(),
+            answer.incomplete.len()
         );
     }
 
-    match status {
-        "errors" => ExitCode::from(EXIT_DIAGNOSTICS),
-        "incomplete" => ExitCode::from(EXIT_INCOMPLETE),
+    match answer.status {
+        crate::check::ERRORS => ExitCode::from(EXIT_DIAGNOSTICS),
+        crate::check::INCOMPLETE => ExitCode::from(EXIT_INCOMPLETE),
         _ => ExitCode::from(EXIT_OK),
     }
 }
@@ -454,7 +418,8 @@ fn print_help() {
     println!();
     println!("commands:");
     println!("  version                      print the versions this compiler speaks");
-    println!("  check [--json] [path]...     check the tree at a path, or here");
+    println!("  check [--json] [--only <id>]... [path]...");
+    println!("                               check the items of the package at a path, or here");
     println!("  serve                        speak JSON-RPC 2.0 over stdin and stdout");
     println!("  corpus <dir>                 run every case of a corpus under a directory");
     println!("  merge-check <common> <ours> <theirs> [--merge <tree>]");
@@ -464,6 +429,7 @@ fn print_help() {
     println!();
     println!("options:");
     println!("  --contract <version>         the contract version the client was written against");
+    println!("  --only <id>                  check one item, and repeat for more");
     println!();
     println!("exit codes: 0 ok, 1 diagnostics, 2 usage or contract mismatch, 3 incomplete");
     println!("merge-check: 0 sound or not applicable, 1 not sound, 3 could not decide");
