@@ -110,6 +110,23 @@ fn std_resolves_from_every_module() {
 }
 
 #[test]
+fn std_declares_its_collections_and_its_error_cases() {
+    let tree = Tree::new("std-types");
+    tree.write(
+        "a.warp",
+        "module a
+
+fn read(path: &String) -> Bytes | std::IoError {
+    let names: List<String> = std::read_file(path)
+    names
+}
+",
+    );
+
+    assert!(tree.codes().is_empty(), "{:?}", tree.codes());
+}
+
+#[test]
 fn another_module_s_pub_item_resolves() {
     let tree = Tree::new("public");
     tree.write(

@@ -65,6 +65,16 @@ pub(super) const STD: &[&str] = &["std"];
 /// [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
 pub(super) const PRIMITIVES: &[&str] = &["Bool", "Int", "U32", "F64", "String", "Bytes", "Unit"];
 
+/// The types and error cases `std` declares ([stdlib.md] §3, [types.md] §6).
+///
+/// `List` and `Map` are the two collections, declared by the toolchain rather
+/// than by a package, and `IoError` and `NotUtf8` are the error cases its
+/// primitives return. A program writes them unqualified, so they resolve from
+/// every module the way `std`'s functions do.
+///
+/// [types.md]: https://github.com/warp-lang/warp/blob/main/docs/types.md
+pub(super) const STD_TYPES: &[&str] = &["List", "Map", "IoError", "NotUtf8"];
+
 /// The twelve primitives `std` holds ([stdlib.md] §2).
 ///
 /// [stdlib.md]: https://github.com/warp-lang/warp/blob/main/docs/stdlib.md
@@ -159,6 +169,16 @@ impl Table {
         for primitive in PRIMITIVES {
             std.items.insert(
                 (*primitive).to_owned(),
+                Declared {
+                    id: None,
+                    public: true,
+                    item: None,
+                },
+            );
+        }
+        for name in STD_TYPES {
+            std.items.insert(
+                (*name).to_owned(),
                 Declared {
                     id: None,
                     public: true,
